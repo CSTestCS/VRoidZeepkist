@@ -1,0 +1,3 @@
+This package includes BepInEx 5.4.23.2 (https://github.com/BepInEx/BepInEx), unmodified,
+licensed under the GNU Lesser General Public License v2.1. Source code and license:
+https://github.com/BepInEx/BepInEx/tree/v5.4.23.2  -  https://github.com/BepInEx/BepInEx/blob/master/LICENSE
