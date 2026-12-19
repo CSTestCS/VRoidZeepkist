@@ -31,16 +31,43 @@ namespace VRoidZeepkist.Game
 
         public GameRig(SetupCar car) { Car = car; }
 
-        public Transform CarTransform => Car.cc != null ? Car.cc.transform : Car.transform;
-        public Rigidbody Body => Car.cc != null ? Car.cc.rb : null;
-        public bool IsDead => Car.characterDamage != null && Car.characterDamage.isdead;
+        // ---- game fields, read by reflection (see GameFields)
+        New_ControlCar CC => GameFields.Get<New_ControlCar>(Car, "cc");
+        DamageCharacterScript Damage => GameFields.Get<DamageCharacterScript>(Car, "characterDamage");
+        SkinnedMeshRenderer Character => GameFields.Get<SkinnedMeshRenderer>(Car, "character");
+        SkinnedMeshRenderer RagdollCharacter => GameFields.Get<SkinnedMeshRenderer>(Car, "ragdollCharacter");
+        MeshRenderer Soapbox => GameFields.Get<MeshRenderer>(Car, "soapbox");
+        List<MeshRenderer> LeftArms => GameFields.Get<List<MeshRenderer>>(Car, "leftArms");
+        List<MeshRenderer> RightArms => GameFields.Get<List<MeshRenderer>>(Car, "rightArms");
+        List<MeshRenderer> LeftLegs => GameFields.Get<List<MeshRenderer>>(Car, "leftLegs");
+        List<MeshRenderer> RightLegs => GameFields.Get<List<MeshRenderer>>(Car, "rightLegs");
+        Transform HatParent => GameFields.Get<Transform>(Car, "hatParent");
+        Component TheHat => GameFields.Get<Component>(Car, "theHat");
+        Component TheGlasses => GameFields.Get<Component>(Car, "theGlasses");
+        GameObject DeadRagdoll => GameFields.Get<GameObject>(Car, "deadRagdoll");
+        static bool D_isdead(DamageCharacterScript d) => GameFields.Get<bool>(d, "isdead");
+        static MeshRenderer D_fakeLegL(DamageCharacterScript d) => GameFields.Get<MeshRenderer>(d, "fakeLegL");
+        static MeshRenderer D_fakeLegR(DamageCharacterScript d) => GameFields.Get<MeshRenderer>(d, "fakeLegR");
+        static List<Renderer> D_ragdollBodyRends(DamageCharacterScript d) => GameFields.Get<List<Renderer>>(d, "ragdollBodyRends");
+        static Rigidbody D_topRB(DamageCharacterScript d) => GameFields.Get<Rigidbody>(d, "topRB");
+        static Rigidbody D_bottomRB(DamageCharacterScript d) => GameFields.Get<Rigidbody>(d, "bottomRB");
+        static Rigidbody D_leftArmRB(DamageCharacterScript d) => GameFields.Get<Rigidbody>(d, "leftArmRB");
+        static Rigidbody D_rightArmRB(DamageCharacterScript d) => GameFields.Get<Rigidbody>(d, "rightArmRB");
+        static Rigidbody D_leftLegRB(DamageCharacterScript d) => GameFields.Get<Rigidbody>(d, "leftLegRB");
+        static Rigidbody D_rightLegRB(DamageCharacterScript d) => GameFields.Get<Rigidbody>(d, "rightLegRB");
+        static Transform D_ragdollTransform(DamageCharacterScript d) => GameFields.Get<Transform>(d, "ragdollTransform");
+
+
+        public Transform CarTransform => CC != null ? CC.transform : Car.transform;
+        public Rigidbody Body => CC != null ? GameFields.Get<UnityEngine.Rigidbody>(CC, "rb") : null;
+        public bool IsDead => D_isdead(Damage);
 
         /// <summary>Layer for the avatar: the soapbox's own layer, which every gameplay camera renders.</summary>
         public int AvatarLayer
         {
             get
             {
-                if (Car.soapbox != null) return Car.soapbox.gameObject.layer;
+                if (Soapbox != null) return Soapbox.gameObject.layer;
                 var ch = VisibleCharacter;
                 if (ch != null) return ch.gameObject.layer;
                 return CarTransform.gameObject.layer;
@@ -50,20 +77,20 @@ namespace VRoidZeepkist.Game
         static bool Shown(Renderer r) => r != null && r.enabled && r.gameObject.activeInHierarchy;
 
         /// <summary>
-        /// The skinned body of the default driver that is actually being drawn. Normally SetupCar.character,
+        /// The skinned body of the default driver that is actually being drawn. Normally SetupCharacter,
         /// but if that one is unused we take any active skinned mesh in the soapbox.
         /// </summary>
         public SkinnedMeshRenderer VisibleCharacter
         {
             get
             {
-                if (Shown(Car.character)) return Car.character;
+                if (Shown(Character)) return Character;
                 foreach (var smr in Car.GetComponentsInChildren<SkinnedMeshRenderer>(false))
-                    if (Shown(smr) && smr != Car.ragdollCharacter) return smr;
-                if (Car.cc != null)
-                    foreach (var smr in Car.cc.GetComponentsInChildren<SkinnedMeshRenderer>(false))
-                        if (Shown(smr) && smr != Car.ragdollCharacter) return smr;
-                return Car.character;
+                    if (Shown(smr) && smr != RagdollCharacter) return smr;
+                if (CC != null)
+                    foreach (var smr in CC.GetComponentsInChildren<SkinnedMeshRenderer>(false))
+                        if (Shown(smr) && smr != RagdollCharacter) return smr;
+                return Character;
             }
         }
 
@@ -76,34 +103,34 @@ namespace VRoidZeepkist.Game
             void AddAll(Component c) { if (c != null) _scratch.AddRange(c.GetComponentsInChildren<Renderer>(true)); }
             void AddList(List<MeshRenderer> l) { if (l != null) foreach (var r in l) Add(r); }
 
-            Add(Car.character);
-            Add(Car.ragdollCharacter);
+            Add(Character);
+            Add(RagdollCharacter);
             foreach (var smr in Car.GetComponentsInChildren<SkinnedMeshRenderer>(true)) Add(smr);
-            if (Car.cc != null) foreach (var smr in Car.cc.GetComponentsInChildren<SkinnedMeshRenderer>(true)) Add(smr);
-            AddList(Car.leftArms); AddList(Car.rightArms); AddList(Car.leftLegs); AddList(Car.rightLegs);
-            AddAll(Car.hatParent);
-            if (Car.theHat != null) AddAll(Car.theHat);
-            if (Car.theGlasses != null) AddAll(Car.theGlasses);
-            if (Car.deadRagdoll != null) AddAll(Car.deadRagdoll.transform);
+            if (CC != null) foreach (var smr in CC.GetComponentsInChildren<SkinnedMeshRenderer>(true)) Add(smr);
+            AddList(LeftArms); AddList(RightArms); AddList(LeftLegs); AddList(RightLegs);
+            AddAll(HatParent);
+            if (TheHat != null) AddAll(TheHat);
+            if (TheGlasses != null) AddAll(TheGlasses);
+            if (DeadRagdoll != null) AddAll(DeadRagdoll.transform);
 
-            var dmg = Car.characterDamage;
+            var dmg = Damage;
             if (dmg != null)
             {
-                Add(dmg.fakeLegL); Add(dmg.fakeLegR);
-                if (dmg.ragdollBodyRends != null) foreach (var r in dmg.ragdollBodyRends) Add(r);
-                foreach (var rb in new[] { dmg.topRB, dmg.bottomRB, dmg.leftArmRB, dmg.rightArmRB, dmg.leftLegRB, dmg.rightLegRB })
+                Add(D_fakeLegL(dmg)); Add(D_fakeLegR(dmg));
+                if (D_ragdollBodyRends(dmg) != null) foreach (var r in D_ragdollBodyRends(dmg)) Add(r);
+                foreach (var rb in new[] { D_topRB(dmg), D_bottomRB(dmg), D_leftArmRB(dmg), D_rightArmRB(dmg), D_leftLegRB(dmg), D_rightLegRB(dmg) })
                     if (rb != null) AddAll(rb.transform);
                 // the ragdoll root, unless it is (or contains) the soapbox itself
-                if (dmg.ragdollTransform != null && (Car.soapbox == null || !Car.soapbox.transform.IsChildOf(dmg.ragdollTransform)))
-                    AddAll(dmg.ragdollTransform);
+                if (D_ragdollTransform(dmg) != null && (Soapbox == null || !Soapbox.transform.IsChildOf(D_ragdollTransform(dmg))))
+                    AddAll(D_ragdollTransform(dmg));
             }
 
             if (hideVehicle)
             {
                 foreach (var r in Car.GetComponentsInChildren<Renderer>(true))
                     if (r is MeshRenderer || r is SkinnedMeshRenderer || r is LineRenderer) Add(r);
-                if (Car.cc != null && !Car.cc.transform.IsChildOf(Car.transform))
-                    foreach (var r in Car.cc.GetComponentsInChildren<Renderer>(true))
+                if (CC != null && !CC.transform.IsChildOf(Car.transform))
+                    foreach (var r in CC.GetComponentsInChildren<Renderer>(true))
                         if (r is MeshRenderer || r is SkinnedMeshRenderer || r is LineRenderer) Add(r);
             }
         }
@@ -186,11 +213,11 @@ namespace VRoidZeepkist.Game
             var car = CarTransform;
             if (car == null) return false;
             bool dead = IsDead;
-            var dmg = Car.characterDamage;
+            var dmg = Damage;
 
             Vector3 torso;
-            if (dead && dmg != null && dmg.topRB != null && dmg.bottomRB != null)
-                torso = (dmg.topRB.worldCenterOfMass + dmg.bottomRB.worldCenterOfMass) * 0.5f;
+            if (dead && dmg != null && D_topRB(dmg) != null && D_bottomRB(dmg) != null)
+                torso = (D_topRB(dmg).worldCenterOfMass + D_bottomRB(dmg).worldCenterOfMass) * 0.5f;
             else
             {
                 var ch = VisibleCharacter;
@@ -202,21 +229,21 @@ namespace VRoidZeepkist.Game
             bool arms, legs;
             if (dead && dmg != null)
             {
-                arms = Limb(Rends(dmg.leftArmRB), torso, out sL, out hL) & Limb(Rends(dmg.rightArmRB), torso, out sR, out hR);
-                legs = Limb(Rends(dmg.leftLegRB), torso, out pL, out fL) & Limb(Rends(dmg.rightLegRB), torso, out pR, out fR);
+                arms = Limb(Rends(D_leftArmRB(dmg)), torso, out sL, out hL) & Limb(Rends(D_rightArmRB(dmg)), torso, out sR, out hR);
+                legs = Limb(Rends(D_leftLegRB(dmg)), torso, out pL, out fL) & Limb(Rends(D_rightLegRB(dmg)), torso, out pR, out fR);
             }
             else
             {
-                arms = Limb(Rends(Car.leftArms), torso, out sL, out hL) & Limb(Rends(Car.rightArms), torso, out sR, out hR);
-                legs = Limb(Rends(Car.leftLegs), torso, out pL, out fL) & Limb(Rends(Car.rightLegs), torso, out pR, out fR);
+                arms = Limb(Rends(LeftArms), torso, out sL, out hL) & Limb(Rends(RightArms), torso, out sR, out hR);
+                legs = Limb(Rends(LeftLegs), torso, out pL, out fL) & Limb(Rends(RightLegs), torso, out pR, out fR);
             }
 
             // body frame
             Vector3 up, right;
             Vector3 pelvis = legs ? (pL + pR) * 0.5f : torso - car.up * 0.15f;
             Vector3 chest = arms ? (sL + sR) * 0.5f : torso + car.up * 0.15f;
-            if (dead && dmg != null && dmg.topRB != null && dmg.bottomRB != null)
-                up = dmg.topRB.worldCenterOfMass - dmg.bottomRB.worldCenterOfMass;
+            if (dead && dmg != null && D_topRB(dmg) != null && D_bottomRB(dmg) != null)
+                up = D_topRB(dmg).worldCenterOfMass - D_bottomRB(dmg).worldCenterOfMass;
             else up = chest - pelvis;
             if (up.sqrMagnitude < 1e-6f) up = car.up;
             up.Normalize();
@@ -250,14 +277,14 @@ namespace VRoidZeepkist.Game
             a.Pelvis = pelvis;
             a.HasArms = arms; a.ShoulderL = sL; a.ShoulderR = sR; a.HandL = hL; a.HandR = hR;
             a.HasLegs = legs; a.HipL = pL; a.HipR = pR; a.FootL = fL; a.FootR = fR;
-            if (!dead && Car.hatParent != null)
+            if (!dead && HatParent != null)
             {
-                a.HasHead = true; a.Head = Car.hatParent.position;
-                a.HasHeadRotation = true; a.HeadRotation = Car.hatParent.rotation;
+                a.HasHead = true; a.Head = HatParent.position;
+                a.HasHeadRotation = true; a.HeadRotation = HatParent.rotation;
             }
-            else if (dead && dmg != null && dmg.topRB != null)
+            else if (dead && dmg != null && D_topRB(dmg) != null)
             {
-                a.HasHead = true; a.Head = dmg.topRB.worldCenterOfMass + up * 0.2f;
+                a.HasHead = true; a.Head = D_topRB(dmg).worldCenterOfMass + up * 0.2f;
             }
             return true;
         }
@@ -268,9 +295,9 @@ namespace VRoidZeepkist.Game
         public void DumpHierarchy()
         {
             var sb = new System.Text.StringBuilder();
-            sb.AppendLine($"[VRoidZeepkist] SetupCar '{Car.name}' at {Car.transform.position}, cc={(Car.cc != null ? Car.cc.name + " at " + Car.cc.transform.position : "null")}");
-            sb.AppendLine($"  character={Describe(Car.character)} ragdollCharacter={Describe(Car.ragdollCharacter)} visible={Describe(VisibleCharacter)}");
-            sb.AppendLine($"  arms L/R={Car.leftArms?.Count}/{Car.rightArms?.Count} legs L/R={Car.leftLegs?.Count}/{Car.rightLegs?.Count} hatParent={(Car.hatParent != null ? Car.hatParent.name : "null")} soapbox={Describe(Car.soapbox)} dead={IsDead}");
+            sb.AppendLine($"[VRoidZeepkist] SetupCar '{Car.name}' at {Car.transform.position}, cc={(CC != null ? CC.name + " at " + CC.transform.position : "null")}");
+            sb.AppendLine($"  character={Describe(Character)} ragdollCharacter={Describe(RagdollCharacter)} visible={Describe(VisibleCharacter)}");
+            sb.AppendLine($"  arms L/R={LeftArms?.Count}/{RightArms?.Count} legs L/R={LeftLegs?.Count}/{RightLegs?.Count} hatParent={(HatParent != null ? HatParent.name : "null")} soapbox={Describe(Soapbox)} dead={IsDead}");
             int lines = 0;
             void Walk(Transform t, int depth)
             {
@@ -285,7 +312,7 @@ namespace VRoidZeepkist.Game
                 foreach (Transform c in t) Walk(c, depth + 1);
             }
             Walk(Car.transform, 0);
-            if (Car.cc != null && !Car.cc.transform.IsChildOf(Car.transform)) Walk(Car.cc.transform, 0);
+            if (CC != null && !CC.transform.IsChildOf(Car.transform)) Walk(CC.transform, 0);
             Plugin.Log.LogInfo(sb.ToString());
         }
 

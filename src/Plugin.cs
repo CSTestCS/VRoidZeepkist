@@ -19,7 +19,7 @@ namespace VRoidZeepkist
     {
         public const string Guid = "com.vroidzeepkist.avatar";
         public const string Name = "VRoid Zeepkist";
-        public const string Version = "1.0.1";
+        public const string Version = "1.0.2";
         public const float FallbackHeight = 1.0f;
 
         internal static ManualLogSource Log;
@@ -155,7 +155,8 @@ namespace VRoidZeepkist
             {
                 Shader fallback = null;
                 var anyCar = FindObjectOfType<SetupCar>();
-                if (anyCar != null && anyCar.character != null && anyCar.character.sharedMaterial != null) fallback = anyCar.character.sharedMaterial.shader;
+                var anyChar = GameFields.Get<SkinnedMeshRenderer>(anyCar, "character");
+                if (anyChar != null && anyChar.sharedMaterial != null) fallback = anyChar.sharedMaterial.shader;
                 var shaders = ShaderSet.Create(Unlit.Value, ShaderOverride.Value, fallback);
                 var t = VrmBuilder.Build(task.Result, _holder, shaders);
                 DestroyDrivers();
