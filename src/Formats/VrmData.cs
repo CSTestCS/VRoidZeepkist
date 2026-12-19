@@ -62,6 +62,8 @@ namespace VRoidZeepkist.Formats
             public float Cutoff = 0.5f;
             public bool DoubleSided;
             public float[] Emissive = { 0, 0, 0 };
+            public int EmissiveImage = -1;
+            public float EmissiveStrength = 1;
         }
 
         public sealed class SpringJoint
@@ -359,6 +361,7 @@ namespace VRoidZeepkist.Formats
             {
                 var m = mats[i];
                 var md = new MaterialData { Name = J.Str(m, "name") ?? "material" + i };
+                string original = md.Name;
                 var pbr = J.Obj(m, "pbrMetallicRoughness");
                 var bc = J.Floats(pbr, "baseColorFactor");
                 if (bc != null && bc.Length == 4) md.BaseColor = bc;
@@ -377,6 +380,14 @@ namespace VRoidZeepkist.Formats
                 md.DoubleSided = J.Bool(m, "doubleSided");
                 var em = J.Floats(m, "emissiveFactor");
                 if (em != null && em.Length == 3) md.Emissive = em;
+                var etex = J.Obj(m, "emissiveTexture");
+                if (etex != null)
+                {
+                    int ti = J.Int(etex, "index", -1);
+                    if (ti >= 0 && ti < textures.Count) md.EmissiveImage = J.Int(textures[ti], "source", -1);
+                }
+                var es = J.Obj(J.Obj(m, "extensions"), "KHR_materials_emissive_strength");
+                if (es != null) md.EmissiveStrength = (float)J.Num(es, "emissiveStrength", 1);
 
                 // VRM 0.x stores the MToon settings separately; they are more reliable for cull / blend mode.
                 if (props0 != null)
@@ -396,6 +407,14 @@ namespace VRoidZeepkist.Formats
                             if (J.Has(fp, "_Cutoff")) md.Cutoff = (float)J.Num(fp, "_Cutoff");
                         }
                         var tp = J.Obj(p, "textureProperties");
+                        var vp = J.Obj(p, "vectorProperties");
+                        if (tp != null && J.Has(tp, "_EmissionMap"))
+                        {
+                            int ti = J.Int(tp, "_EmissionMap", -1);
+                            if (ti >= 0 && ti < textures.Count) md.EmissiveImage = J.Int(textures[ti], "source", -1);
+                        }
+                        var ec = J.Floats(vp, "_EmissionColor");
+                        if (ec != null && ec.Length >= 3) md.Emissive = new[] { ec[0], ec[1], ec[2] };
                         if (md.Image < 0 && tp != null && J.Has(tp, "_MainTex"))
                         {
                             int ti = J.Int(tp, "_MainTex", -1);
@@ -405,6 +424,8 @@ namespace VRoidZeepkist.Formats
                     }
                 }
                 Materials.Add(md);
+                md.Name = original; // VRM 0 property lookup above used the file's name; make it unique now
+                for (int k = 1; Materials.Exists(x => x != md && x.Name == md.Name); k++) md.Name = original + "#" + k;
             }
         }
 

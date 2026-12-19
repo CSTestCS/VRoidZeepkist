@@ -29,13 +29,28 @@ USING IT
     Height    the avatar keeps its own proportions and is scaled so it is as
               tall as the default Zeepkist character. The slider multiplies that.
     Hair & clothes physics, blinking, flat shading toggles.
+    Materials Editor
+              fix parts that glow, look see-through or show the wrong side.
+              Per material: transparency (Auto/Solid/Cutout/Blended), glow
+              (Auto = only where the avatar has a glow map / Off / On), brightness,
+              tint, shininess, double sided, trim invisible triangles, hide.
+              Changes show instantly and are saved automatically to
+              Zeepkist\VRoidZeepkist\AvatarConfigs\<avatar name>.cfg, which is
+              loaded every time that avatar is loaded.
+    Footsteps light footstep sounds in On Foot mode whenever a foot lands. Left and
+              right foot have a slightly different pitch (adjustable), plus a
+              little random variation. Volume / pitch sliders in the menu.
+    Other players
+              "Show other players as random avatars" gives every other player a
+              random avatar from your Avatars folder, in the same mode as you
+              (Seated or On Foot). "Shuffle" picks new ones.
 
 MULTIPLAYER
 -----------
   Everything is client side and visual only. The mod never changes physics,
   hitboxes, inputs or anything sent to the server. Other players keep seeing
-  the normal Zeepkist character (and you see theirs unchanged). Ghosts and
-  replays are untouched.
+  the normal Zeepkist character. Showing other players as avatars only changes
+  what YOUR screen draws; nothing is sent to them. Ghosts and replays are untouched.
 
 UNINSTALL
 ---------

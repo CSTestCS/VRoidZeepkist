@@ -15,6 +15,41 @@ namespace VRoidZeepkist.Avatar
         public readonly Dictionary<HumanBodyBones, string> BonePaths = new Dictionary<HumanBodyBones, string>();
         public float Height = 1.6f;           // meters, unscaled
         public readonly List<UnityEngine.Object> OwnedAssets = new List<UnityEngine.Object>();
+        public string FileName;
+        public ShaderSet Shaders;
+        public AvatarMaterialConfig Config;
+        public readonly List<MaterialSlot> Slots = new List<MaterialSlot>();
+        /// <summary>Geometry-affecting settings this template was built with, per material.</summary>
+        public readonly Dictionary<string, string> BuiltGeometry = new Dictionary<string, string>();
+
+        public sealed class MaterialSlot
+        {
+            public VrmData.MaterialData Data;
+            public Material Material;
+            public Texture2D Main, Emission;
+        }
+
+        /// <summary>Re-applies the (edited) material settings to the live materials, shared by every copy of this avatar.</summary>
+        public void ApplyMaterialSettings()
+        {
+            foreach (var s in Slots)
+                if (s.Material != null) Shaders.Configure(s.Material, s.Data, Config?.Get(s.Data.Name), s.Main, s.Emission);
+        }
+
+        /// <summary>True if a setting that changes the mesh differs from what this template was built with.</summary>
+        public bool NeedsRebuild
+        {
+            get
+            {
+                if (Config == null) return false;
+                foreach (var s in Slots)
+                {
+                    BuiltGeometry.TryGetValue(s.Data.Name, out var built);
+                    if (Config.Get(s.Data.Name).GeometryKey != built) return true;
+                }
+                return false;
+            }
+        }
 
         public void Destroy()
         {
@@ -36,9 +71,28 @@ namespace VRoidZeepkist.Avatar
             return d;
         }
 
-        public static VrmTemplate Build(VrmData data, Transform holder, ShaderSet shaders)
+        public static VrmTemplate Build(VrmData data, Transform holder, ShaderSet shaders, AvatarMaterialConfig config, string fileName)
         {
-            var t = new VrmTemplate { Title = data.Title, Data = data };
+            var t = new VrmTemplate { Title = data.Title, Data = data, Shaders = shaders, Config = config, FileName = fileName };
+            // geometry settings per material (VRM values with the user's overrides applied)
+            var eff = new List<VrmData.MaterialData>();
+            var hidden = new bool[data.Materials.Count];
+            var trim = new bool[data.Materials.Count];
+            for (int i = 0; i < data.Materials.Count; i++)
+            {
+                var src = data.Materials[i];
+                var o = config?.Get(src.Name) ?? new MaterialOverride();
+                eff.Add(new VrmData.MaterialData
+                {
+                    Name = src.Name, BaseColor = src.BaseColor, Image = src.Image,
+                    Alpha = ShaderSet.EffectiveAlpha(src, o),
+                    Cutoff = o.Cutoff >= 0 ? o.Cutoff : src.Cutoff,
+                    DoubleSided = o.DoubleSided == TriState.Auto ? src.DoubleSided : o.DoubleSided == TriState.On,
+                });
+                hidden[i] = o.Hidden;
+                trim[i] = o.TrimTransparent;
+                t.BuiltGeometry[src.Name] = o.GeometryKey;
+            }
             var root = new GameObject("VRoidAvatar_" + data.Title);
             root.SetActive(false);
             root.transform.SetParent(holder, false);
@@ -73,15 +127,18 @@ namespace VRoidZeepkist.Avatar
                 t.OwnedAssets.Add(tex);
             }
             bool NeedPixels(VrmData.MaterialData m) => m.Alpha != VrmData.AlphaMode.Opaque && m.Image >= 0 && m.Image < images.Length && images[m.Image] != null;
-            foreach (var m in data.Materials)
-                if (NeedPixels(m) && pixels[m.Image] == null) pixels[m.Image] = images[m.Image].GetPixels32();
+            for (int i = 0; i < eff.Count; i++)
+                if (trim[i] && NeedPixels(eff[i]) && pixels[eff[i].Image] == null) pixels[eff[i].Image] = images[eff[i].Image].GetPixels32();
 
             var mats = new Material[data.Materials.Count];
             for (int i = 0; i < mats.Length; i++)
             {
                 var md = data.Materials[i];
-                mats[i] = shaders.Create(md, md.Image >= 0 && md.Image < images.Length ? images[md.Image] : null);
+                var main = md.Image >= 0 && md.Image < images.Length ? images[md.Image] : null;
+                var emis = md.EmissiveImage >= 0 && md.EmissiveImage < images.Length ? images[md.EmissiveImage] : null;
+                mats[i] = shaders.Create(md, main, emis, config?.Get(md.Name));
                 t.OwnedAssets.Add(mats[i]);
+                t.Slots.Add(new VrmTemplate.MaterialSlot { Data = md, Material = mats[i], Main = main, Emission = emis });
             }
             var defaultMat = shaders.Create(new VrmData.MaterialData { Name = "default" }, null);
             t.OwnedAssets.Add(defaultMat);
@@ -97,7 +154,7 @@ namespace VRoidZeepkist.Avatar
                 var md = data.Meshes[node.Mesh];
                 if (!meshCache.TryGetValue(node.Mesh, out var mesh))
                 {
-                    mesh = BuildMesh(md, data.Materials, pixels, widths, node.Skin >= 0 && node.Skin < data.Skins.Count, out var subMats);
+                    mesh = BuildMesh(md, eff, hidden, trim, pixels, widths, node.Skin >= 0 && node.Skin < data.Skins.Count, out var subMats);
                     meshCache[node.Mesh] = mesh;
                     var arr = new Material[subMats.Count];
                     for (int k = 0; k < arr.Length; k++) arr[k] = subMats[k] >= 0 && subMats[k] < mats.Length ? mats[subMats[k]] : defaultMat;
@@ -182,7 +239,7 @@ namespace VRoidZeepkist.Avatar
         /// (so they work with any shader), and fully transparent triangles of cut-out / blended
         /// materials are dropped (so they look right even if the shader cannot do transparency).
         /// </summary>
-        static Mesh BuildMesh(VrmData.MeshData md, List<VrmData.MaterialData> materials, Color32[][] pixels, int[] widths, bool skinned, out List<int> subMaterials)
+        static Mesh BuildMesh(VrmData.MeshData md, List<VrmData.MaterialData> materials, bool[] hidden, bool[] trim, Color32[][] pixels, int[] widths, bool skinned, out List<int> subMaterials)
         {
             int vc = md.VertexCount;
             var pos = new List<Vector3>(vc);
@@ -207,8 +264,10 @@ namespace VRoidZeepkist.Avatar
             {
                 var mat = sm.Material >= 0 && sm.Material < materials.Count ? materials[sm.Material] : null;
                 var idx = sm.Indices;
+                bool inRange = sm.Material >= 0 && sm.Material < materials.Count;
+                if (inRange && hidden[sm.Material]) idx = new int[0];
 
-                if (mat != null && mat.Alpha != VrmData.AlphaMode.Opaque && mat.Image >= 0 && mat.Image < pixels.Length && pixels[mat.Image] != null)
+                if (mat != null && inRange && trim[sm.Material] && mat.Alpha != VrmData.AlphaMode.Opaque && mat.Image >= 0 && mat.Image < pixels.Length && pixels[mat.Image] != null)
                 {
                     var px = pixels[mat.Image];
                     int w = Mathf.Max(1, widths[mat.Image]);

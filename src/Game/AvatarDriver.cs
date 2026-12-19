@@ -13,7 +13,8 @@ namespace VRoidZeepkist.Game
     [DefaultExecutionOrder(32000)]
     public sealed class AvatarDriver : MonoBehaviour
     {
-        public SetupCar Car;
+        public GameRig Rig => _rig;
+        public string AvatarFile;
         GameRig _rig;
         AvatarInstance _av;
         VrmTemplate _template;
@@ -32,17 +33,17 @@ namespace VRoidZeepkist.Game
         Vector3 _facing;
         readonly RaycastHit[] _hits = new RaycastHit[16];
 
-        public static AvatarDriver Create(SetupCar car, VrmTemplate template)
+        public static AvatarDriver Create(GameRig rig, VrmTemplate template, string avatarFile)
         {
             var go = new GameObject("VRoidZeepkist_Driver");
             DontDestroyOnLoad(go); // removes itself when its soapbox is gone
             var d = go.AddComponent<AvatarDriver>();
-            d.Car = car;
+            d.AvatarFile = avatarFile;
             d._template = template;
-            d._rig = new GameRig(car);
+            d._rig = rig;
             d._av = new AvatarInstance(template, d._rig.AvatarLayer, go.transform);
-            Plugin.Log.LogInfo($"Attached avatar '{template.Title}' to soapbox '{car.name}' (layer {d._rig.AvatarLayer}, {d._av.Renderers.Length} renderers)");
-            try { d._rig.DumpHierarchy(); } catch (System.Exception e) { Plugin.Log.LogWarning("Hierarchy dump failed: " + e.Message); }
+            Plugin.Log.LogInfo($"Attached avatar '{template.Title}' to {(rig.IsLocal ? "your soapbox" : "online player")} '{rig.Name}' (layer {d._rig.AvatarLayer}, {d._av.Renderers.Length} renderers)");
+            if (rig.IsLocal) try { d._rig.DumpHierarchy(); } catch (System.Exception e) { Plugin.Log.LogWarning("Hierarchy dump failed: " + e.Message); }
             d._pose = new HumanPose { muscles = new float[HumanTrait.MuscleCount] };
             d._poseB = new HumanPose { muscles = new float[HumanTrait.MuscleCount] };
             return d;
@@ -82,7 +83,7 @@ namespace VRoidZeepkist.Game
 
         void LateUpdate()
         {
-            if (Car == null || _av == null) { Destroy(gameObject); return; }
+            if (_rig == null || !_rig.Alive || _av == null) { Destroy(gameObject); return; }
             try { Tick(); }
             catch (System.Exception e)
             {
@@ -103,7 +104,9 @@ namespace VRoidZeepkist.Game
             bool onFoot = mode == AvatarMode.OnFoot && !dead;
             _rig.ApplyHiding(mode == AvatarMode.OnFoot);
 
-            _av.SetVisible(true);
+            bool shown = _rig.ShownByGame;
+            _av.SetVisible(shown);
+            if (!shown) { _rig.RestoreAll(); return; }
 
             bool haveAnchors = _rig.TryGetAnchors(out var a);
             var carT = _rig.CarTransform;
@@ -151,7 +154,7 @@ namespace VRoidZeepkist.Game
             else { root.position = carT.position; root.rotation = carT.rotation; _av.ResetHumanoidToRest(); }
 
             _frames++;
-            DebugLine = $"{Car.name}: avatar {(root.position - carT.position).magnitude:0.00} m from soapbox, scale {s:0.000}, measured {(_gameHeight > 0 ? _gameHeight.ToString("0.00") + " m" : "-")}, anchors {(haveAnchors ? "ok" : "none")}{(dead ? ", crashed" : "")}";
+            DebugLine = $"{(_rig.IsLocal ? "You" : _rig.Name)} [{_av.Template.Title}]: avatar {(root.position - carT.position).magnitude:0.00} m from soapbox, scale {s:0.000}, measured {(_gameHeight > 0 ? _gameHeight.ToString("0.00") + " m" : "-")}, anchors {(haveAnchors ? "ok" : "none")}{(dead ? ", crashed" : "")}";
             if (_frames == 5 || _frames == 300) Plugin.Log.LogInfo("Avatar status: " + DebugLine + $", root {root.position}, car {carT.position}");
 
             if (_av.Springs != null)
@@ -316,7 +319,7 @@ namespace VRoidZeepkist.Game
             var car = _rig.CarTransform;
             var rb = _rig.Body;
             Vector3 up = car.up;
-            Vector3 vel = rb != null ? rb.velocity : Vector3.zero;
+            Vector3 vel = _rig.Velocity;
             Vector3 planar = Vector3.ProjectOnPlane(vel, up);
             float speed = planar.magnitude;
             float dt = Time.deltaTime;
@@ -330,7 +333,7 @@ namespace VRoidZeepkist.Game
                 var h = _hits[i];
                 if (h.collider == null) continue;
                 if (rb != null && h.rigidbody == rb) continue;
-                if (h.transform.IsChildOf(Car.transform) || h.transform.IsChildOf(car)) continue;
+                if (h.transform.IsChildOf(_rig.HierarchyRoot) || h.transform.IsChildOf(car)) continue;
                 if (h.distance < best) { best = h.distance; ground = h.point; grounded = true; }
             }
             if (grounded)
@@ -407,6 +410,55 @@ namespace VRoidZeepkist.Game
             _av.PoseHandler.SetHumanPose(ref _pose);
             root.position = feet;
             root.rotation = Quaternion.LookRotation(_facing.normalized, up);
+
+            UpdateFootsteps(speed, _airTime < 0.12f, runS);
+        }
+
+        // ------------------------------------------------------------------ footsteps
+
+        bool _footDownL = true, _footDownR = true, _wasAirborne;
+        float _lastStepL, _lastStepR;
+
+        void UpdateFootsteps(float speed, bool grounded, float runSpeed)
+        {
+            if (!Plugin.Footsteps.Value || (!_rig.IsLocal && !Plugin.OtherPlayersFootsteps.Value)) return;
+            var root = _av.Root;
+            float h = _av.Template.Height;
+            float lo = _av.RestFootY + 0.022f * h, hi = _av.RestFootY + 0.05f * h;
+            float vol = Plugin.FootstepVolume.Value * Mathf.Lerp(0.55f, 1f, Mathf.Clamp01(speed / Mathf.Max(runSpeed, 0.1f)));
+            float basePitch = Mathf.Clamp(Plugin.FootstepPitch.Value, 0.3f, 3f);
+            float pitchL = basePitch;
+            float pitchR = basePitch * (1f + Plugin.FootstepPitchDifference.Value);
+
+            if (grounded && _wasAirborne)
+            {
+                // landing: both feet
+                var lf = _av.Bone(HumanBodyBones.LeftFoot); var rf = _av.Bone(HumanBodyBones.RightFoot);
+                if (lf != null) Footsteps.Play(lf.position, pitchL * 0.95f, vol);
+                if (rf != null) Footsteps.Play(rf.position, pitchR * 0.95f, vol * 0.8f);
+                _lastStepL = _lastStepR = Time.time;
+            }
+            _wasAirborne = !grounded;
+
+            Step(HumanBodyBones.LeftFoot, ref _footDownL, ref _lastStepL, pitchL, vol, lo, hi, grounded && speed > 0.25f);
+            Step(HumanBodyBones.RightFoot, ref _footDownR, ref _lastStepR, pitchR, vol, lo, hi, grounded && speed > 0.25f);
+        }
+
+        void Step(HumanBodyBones bone, ref bool down, ref float last, float pitch, float vol, float lo, float hi, bool allowed)
+        {
+            var f = _av.Bone(bone);
+            if (f == null) return;
+            float y = _av.Root.InverseTransformPoint(f.position).y;
+            if (down) { if (y > hi) down = false; return; }
+            if (y < lo)
+            {
+                down = true;
+                if (allowed && Time.time - last > 0.12f)
+                {
+                    last = Time.time;
+                    Footsteps.Play(f.position, pitch, vol);
+                }
+            }
         }
 
         void SampleNormalized(HumanoidClip c, float phase, ref HumanPose pose)

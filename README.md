@@ -36,13 +36,22 @@ for the full player guide and [`package/Animations-README.txt`](package/Animatio
   fall clip when airborne, faces the travel direction, sticks to the track surface (loops included).
 - **VRM spring bones** (hair, skirts) with colliders, and automatic blinking.
 - In-game **F8 menu**: choose avatar, mode, height, toggles, open the avatar / animation folders.
+- **Materials editor**: per-material transparency, glow, brightness, tint, shininess, back faces,
+  trimming and hiding, applied live and saved to `VRoidZeepkist/AvatarConfigs/<avatar>.cfg`,
+  which loads automatically with that avatar. Glow now only appears where the avatar has a glow map
+  (this fixes VRoid hair that glowed).
+- **Footsteps** in On Foot mode: a light synthesized step whenever a foot lands, with a slightly
+  different pitch per foot plus small random variation. Played through the game's FMOD SFX bus.
+- **Other players as avatars** (optional): every online player gets a random avatar from your
+  Avatars folder, in the same mode as you. Visual only, on your screen only.
 
 ## Multiplayer safety
 
 Everything is visual and local:
 
-- Only `SetupCar` objects are touched — those exist only for local players; online players are
-  `SetupModelCar` / networked ghosts and are never modified.
+- Your own avatar touches only `SetupCar` objects (local players). With "other players as avatars"
+  on, online players' models are only hidden from rendering on your client; their game objects,
+  positions and network data are read, never changed.
 - The default character is hidden with `Renderer.forceRenderingOff` on this client only; the game's
   own `enabled` state, physics, colliders, inputs and network data are never changed.
 - The avatar has no colliders or rigidbodies and lives outside the car hierarchy.

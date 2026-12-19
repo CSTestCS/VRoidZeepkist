@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 VERSION=$(grep -oP '(?<=<Version>)[^<]+' src/VRoidZeepkist.csproj)
 dotnet build src/VRoidZeepkist.csproj -c Release
 STAGE=$(mktemp -d)
-mkdir -p "$STAGE/BepInEx/plugins/VRoidZeepkist" "$STAGE/VRoidZeepkist/Avatars" "$STAGE/VRoidZeepkist/Animations"
+mkdir -p "$STAGE/BepInEx/plugins/VRoidZeepkist" "$STAGE/VRoidZeepkist/Avatars" "$STAGE/VRoidZeepkist/Animations" "$STAGE/VRoidZeepkist/AvatarConfigs"
 cp src/bin/Release/VRoidZeepkist.dll "$STAGE/BepInEx/plugins/VRoidZeepkist/"
 cp LICENSE "$STAGE/BepInEx/plugins/VRoidZeepkist/LICENSE.txt"
 cp package/README.txt "$STAGE/VRoidZeepkist-README.txt"

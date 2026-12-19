@@ -22,6 +22,7 @@ namespace VRoidZeepkist.Avatar
         // rest-pose measurements in root space (unscaled)
         public Vector3 RestHips, RestLegMid, RestHead;
         public float ArmLength, LegLength;
+        public float RestFootY = 0.08f;   // foot bone height above the ground in the T-pose (root space)
 
         readonly List<(SkinnedMeshRenderer smr, int index, float weight)> _blink = new List<(SkinnedMeshRenderer, int, float)>();
         float _nextBlink, _blinkT = -1;
@@ -58,6 +59,7 @@ namespace VRoidZeepkist.Avatar
             RestLegMid = RestHips;
             if (Bones.TryGetValue(HumanBodyBones.LeftUpperLeg, out var lul) && Bones.TryGetValue(HumanBodyBones.RightUpperLeg, out var rul))
                 RestLegMid = Root.InverseTransformPoint((lul.position + rul.position) * 0.5f);
+            if (Bones.TryGetValue(HumanBodyBones.LeftFoot, out var lf)) RestFootY = Root.InverseTransformPoint(lf.position).y;
             ArmLength = ChainLength(HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm, HumanBodyBones.LeftHand);
             LegLength = ChainLength(HumanBodyBones.LeftUpperLeg, HumanBodyBones.LeftLowerLeg, HumanBodyBones.LeftFoot);
 

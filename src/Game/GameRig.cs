@@ -16,51 +16,131 @@ namespace VRoidZeepkist.Game
     }
 
     /// <summary>
-    /// Wraps the local player's <see cref="SetupCar"/>: finds the default character's renderers so they can be
-    /// hidden (locally only), and measures where its torso, hands, feet and head are, alive or ragdolled.
+    /// Wraps one soapbox driver: the local player's <see cref="SetupCar"/>, or an online player's ghost
+    /// (<see cref="NetworkedZeepkistGhost"/> and its SetupModelCar). Finds the default character's renderers so they
+    /// can be hidden (on this machine only), and measures where its torso, hands, feet and head are, alive or crashed.
     /// Nothing here changes gameplay, physics or anything that is sent over the network.
+    /// All game fields are read by reflection (see <see cref="GameFields"/>).
     /// </summary>
     public sealed class GameRig
     {
-        public readonly SetupCar Car;
+        /// <summary>SetupCar (local) or SetupModelCar (online player).</summary>
+        public readonly Component Setup;
+        /// <summary>NetworkedZeepkistGhost for online players, null for the local player.</summary>
+        public readonly Component Ghost;
         readonly HashSet<Renderer> _hidden = new HashSet<Renderer>();
         readonly List<Renderer> _scratch = new List<Renderer>();
         bool _swapSides;
         float _nextRefresh;
         bool _lastHideVehicle;
+        Vector3 _lastPos, _velocity;
+        int _velFrame = -1;
+        bool _haveLastPos;
 
-        public GameRig(SetupCar car) { Car = car; }
+        GameRig(Component setup, Component ghost) { Setup = setup; Ghost = ghost; }
 
-        // ---- game fields, read by reflection (see GameFields)
-        New_ControlCar CC => GameFields.Get<New_ControlCar>(Car, "cc");
-        DamageCharacterScript Damage => GameFields.Get<DamageCharacterScript>(Car, "characterDamage");
-        SkinnedMeshRenderer Character => GameFields.Get<SkinnedMeshRenderer>(Car, "character");
-        SkinnedMeshRenderer RagdollCharacter => GameFields.Get<SkinnedMeshRenderer>(Car, "ragdollCharacter");
-        MeshRenderer Soapbox => GameFields.Get<MeshRenderer>(Car, "soapbox");
-        List<MeshRenderer> LeftArms => GameFields.Get<List<MeshRenderer>>(Car, "leftArms");
-        List<MeshRenderer> RightArms => GameFields.Get<List<MeshRenderer>>(Car, "rightArms");
-        List<MeshRenderer> LeftLegs => GameFields.Get<List<MeshRenderer>>(Car, "leftLegs");
-        List<MeshRenderer> RightLegs => GameFields.Get<List<MeshRenderer>>(Car, "rightLegs");
-        Transform HatParent => GameFields.Get<Transform>(Car, "hatParent");
-        Component TheHat => GameFields.Get<Component>(Car, "theHat");
-        Component TheGlasses => GameFields.Get<Component>(Car, "theGlasses");
-        GameObject DeadRagdoll => GameFields.Get<GameObject>(Car, "deadRagdoll");
-        static bool D_isdead(DamageCharacterScript d) => GameFields.Get<bool>(d, "isdead");
-        static MeshRenderer D_fakeLegL(DamageCharacterScript d) => GameFields.Get<MeshRenderer>(d, "fakeLegL");
-        static MeshRenderer D_fakeLegR(DamageCharacterScript d) => GameFields.Get<MeshRenderer>(d, "fakeLegR");
-        static List<Renderer> D_ragdollBodyRends(DamageCharacterScript d) => GameFields.Get<List<Renderer>>(d, "ragdollBodyRends");
-        static Rigidbody D_topRB(DamageCharacterScript d) => GameFields.Get<Rigidbody>(d, "topRB");
-        static Rigidbody D_bottomRB(DamageCharacterScript d) => GameFields.Get<Rigidbody>(d, "bottomRB");
-        static Rigidbody D_leftArmRB(DamageCharacterScript d) => GameFields.Get<Rigidbody>(d, "leftArmRB");
-        static Rigidbody D_rightArmRB(DamageCharacterScript d) => GameFields.Get<Rigidbody>(d, "rightArmRB");
-        static Rigidbody D_leftLegRB(DamageCharacterScript d) => GameFields.Get<Rigidbody>(d, "leftLegRB");
-        static Rigidbody D_rightLegRB(DamageCharacterScript d) => GameFields.Get<Rigidbody>(d, "rightLegRB");
-        static Transform D_ragdollTransform(DamageCharacterScript d) => GameFields.Get<Transform>(d, "ragdollTransform");
+        public static GameRig ForLocal(SetupCar car) => new GameRig(car, null);
 
+        public static GameRig ForGhost(NetworkedZeepkistGhost ghost)
+        {
+            var model = GameFields.Get<Component>(ghost, "ghostModel");
+            return model != null ? new GameRig(model, ghost) : null;
+        }
 
-        public Transform CarTransform => CC != null ? CC.transform : Car.transform;
-        public Rigidbody Body => CC != null ? GameFields.Get<UnityEngine.Rigidbody>(CC, "rb") : null;
-        public bool IsDead => D_isdead(Damage);
+        public bool IsLocal => Ghost == null;
+        public string Name => Ghost != null ? Ghost.name : Setup.name;
+        public bool Alive => Setup != null && (Ghost == null || Ghost);
+
+        // ---- game fields
+        Component CC => IsLocal ? GameFields.Get<Component>(Setup, "cc") : null;
+        Component Damage => IsLocal ? GameFields.Get<Component>(Setup, "characterDamage") : null;
+        SkinnedMeshRenderer Character => GameFields.Get<SkinnedMeshRenderer>(Setup, "character");
+        SkinnedMeshRenderer RagdollCharacter => IsLocal ? GameFields.Get<SkinnedMeshRenderer>(Setup, "ragdollCharacter") : null;
+        MeshRenderer Soapbox => GameFields.Get<MeshRenderer>(Setup, "soapbox");
+        Transform HatParent => GameFields.Get<Transform>(Setup, "hatParent");
+        Component TheHat => GameFields.Get<Component>(Setup, "theHat");
+        Component TheGlasses => GameFields.Get<Component>(Setup, "theGlasses");
+        GameObject DeadRagdoll => IsLocal ? GameFields.Get<GameObject>(Setup, "deadRagdoll") : null;
+
+        /// <summary>Limb pieces: SetupCar has lists ("leftArms"), SetupModelCar single renderers ("leftArm").</summary>
+        List<Renderer> Limb(string listName, string singleName)
+        {
+            var l = new List<Renderer>();
+            var o = GameFields.Get<object>(Setup, IsLocal ? listName : singleName);
+            if (o is Renderer r) l.Add(r);
+            else if (o is System.Collections.IEnumerable e) foreach (var x in e) if (x is Renderer rr && rr != null) l.Add(rr);
+            return l;
+        }
+        List<Renderer> LeftArms => Limb("leftArms", "leftArm");
+        List<Renderer> RightArms => Limb("rightArms", "rightArm");
+        List<Renderer> LeftLegs => Limb("leftLegs", "leftLeg");
+        List<Renderer> RightLegs => Limb("rightLegs", "rightLeg");
+
+        /// <summary>The crashed character's pieces: top, bottom, left arm, right arm, left leg, right leg.</summary>
+        Transform[] DeadParts()
+        {
+            if (IsLocal)
+            {
+                var d = Damage;
+                if (d == null) return null;
+                Transform T(string n) { var rb = GameFields.Get<Rigidbody>(d, n); return rb != null ? rb.transform : null; }
+                return new[] { T("topRB"), T("bottomRB"), T("leftArmRB"), T("rightArmRB"), T("leftLegRB"), T("rightLegRB") };
+            }
+            Transform G(string n) => GameFields.Get<Transform>(Ghost, n);
+            return new[] { G("visualTop"), G("visualBottom"), G("visualLeftArm"), G("visualRightArm"), G("visualLeftLeg"), G("visualRightLeg") };
+        }
+
+        /// <summary>Transform that moves like the soapbox.</summary>
+        public Transform CarTransform
+        {
+            get
+            {
+                var cc = CC;
+                return cc != null ? cc.transform : Setup.transform;
+            }
+        }
+
+        /// <summary>Everything that belongs to this soapbox (for hiding and for ignoring it in ground checks).</summary>
+        public Transform HierarchyRoot => Ghost != null ? Ghost.transform : Setup.transform;
+
+        public Rigidbody Body => CC != null ? GameFields.Get<Rigidbody>(CC, "rb") : null;
+
+        public Vector3 Velocity
+        {
+            get
+            {
+                var rb = Body;
+                if (rb != null) return rb.velocity;
+                // online players: derive from movement (smoothed)
+                if (_velFrame != Time.frameCount)
+                {
+                    _velFrame = Time.frameCount;
+                    var p = CarTransform.position;
+                    if (_haveLastPos && Time.deltaTime > 1e-4f)
+                    {
+                        var v = (p - _lastPos) / Time.deltaTime;
+                        if (v.magnitude > 200f) v = _velocity; // teleport / respawn
+                        _velocity = Vector3.Lerp(_velocity, v, 1f - Mathf.Exp(-10f * Time.deltaTime));
+                    }
+                    _lastPos = p; _haveLastPos = true;
+                }
+                return _velocity;
+            }
+        }
+
+        public bool IsDead => IsLocal ? GameFields.Get<bool>(Damage, "isdead") : GameFields.Get<bool>(Ghost, "isDead");
+
+        /// <summary>For online players: false while the game itself hides them (spectating, hidden ghosts...).</summary>
+        public bool ShownByGame
+        {
+            get
+            {
+                if (IsLocal) return true;
+                if (!Setup.gameObject.activeInHierarchy) return false;
+                var sb = Soapbox;
+                return sb == null || (sb.enabled && sb.gameObject.activeInHierarchy);
+            }
+        }
 
         /// <summary>Layer for the avatar: the soapbox's own layer, which every gameplay camera renders.</summary>
         public int AvatarLayer
@@ -76,62 +156,80 @@ namespace VRoidZeepkist.Game
 
         static bool Shown(Renderer r) => r != null && r.enabled && r.gameObject.activeInHierarchy;
 
-        /// <summary>
-        /// The skinned body of the default driver that is actually being drawn. Normally SetupCharacter,
-        /// but if that one is unused we take any active skinned mesh in the soapbox.
-        /// </summary>
+        /// <summary>The skinned body of the default driver that is actually being drawn.</summary>
         public SkinnedMeshRenderer VisibleCharacter
         {
             get
             {
-                if (Shown(Character)) return Character;
-                foreach (var smr in Car.GetComponentsInChildren<SkinnedMeshRenderer>(false))
-                    if (Shown(smr) && smr != RagdollCharacter) return smr;
-                if (CC != null)
-                    foreach (var smr in CC.GetComponentsInChildren<SkinnedMeshRenderer>(false))
-                        if (Shown(smr) && smr != RagdollCharacter) return smr;
-                return Character;
+                var c = Character;
+                if (Shown(c)) return c;
+                var rag = RagdollCharacter;
+                foreach (var smr in Setup.GetComponentsInChildren<SkinnedMeshRenderer>(false))
+                    if (Shown(smr) && smr != rag) return smr;
+                var cc = CC;
+                if (cc != null)
+                    foreach (var smr in cc.GetComponentsInChildren<SkinnedMeshRenderer>(false))
+                        if (Shown(smr) && smr != rag) return smr;
+                return c;
             }
         }
 
         // ------------------------------------------------------------------ hiding (client side only)
+
+        static bool IsText(Renderer r)
+        {
+            foreach (var c in r.GetComponents<Component>())
+                if (c != null && (c.GetType().Name.Contains("TextMesh") || c.GetType().Name.StartsWith("TMP"))) return true;
+            return false;
+        }
 
         void Collect(bool hideVehicle)
         {
             _scratch.Clear();
             void Add(Renderer r) { if (r != null) _scratch.Add(r); }
             void AddAll(Component c) { if (c != null) _scratch.AddRange(c.GetComponentsInChildren<Renderer>(true)); }
-            void AddList(List<MeshRenderer> l) { if (l != null) foreach (var r in l) Add(r); }
 
+            var soapbox = Soapbox;
             Add(Character);
             Add(RagdollCharacter);
-            foreach (var smr in Car.GetComponentsInChildren<SkinnedMeshRenderer>(true)) Add(smr);
-            if (CC != null) foreach (var smr in CC.GetComponentsInChildren<SkinnedMeshRenderer>(true)) Add(smr);
-            AddList(LeftArms); AddList(RightArms); AddList(LeftLegs); AddList(RightLegs);
+            foreach (var smr in Setup.GetComponentsInChildren<SkinnedMeshRenderer>(true)) Add(smr);
+            var cc = CC;
+            if (cc != null) foreach (var smr in cc.GetComponentsInChildren<SkinnedMeshRenderer>(true)) Add(smr);
+            foreach (var r in LeftArms) Add(r);
+            foreach (var r in RightArms) Add(r);
+            foreach (var r in LeftLegs) Add(r);
+            foreach (var r in RightLegs) Add(r);
             AddAll(HatParent);
-            if (TheHat != null) AddAll(TheHat);
-            if (TheGlasses != null) AddAll(TheGlasses);
-            if (DeadRagdoll != null) AddAll(DeadRagdoll.transform);
+            AddAll(TheHat);
+            AddAll(TheGlasses);
+            var dr = DeadRagdoll;
+            if (dr != null) AddAll(dr.transform);
+            var parts = DeadParts();
+            if (parts != null)
+                foreach (var t in parts)
+                    if (t != null && (soapbox == null || !soapbox.transform.IsChildOf(t))) AddAll(t);
 
             var dmg = Damage;
             if (dmg != null)
             {
-                Add(D_fakeLegL(dmg)); Add(D_fakeLegR(dmg));
-                if (D_ragdollBodyRends(dmg) != null) foreach (var r in D_ragdollBodyRends(dmg)) Add(r);
-                foreach (var rb in new[] { D_topRB(dmg), D_bottomRB(dmg), D_leftArmRB(dmg), D_rightArmRB(dmg), D_leftLegRB(dmg), D_rightLegRB(dmg) })
-                    if (rb != null) AddAll(rb.transform);
+                Add(GameFields.Get<MeshRenderer>(dmg, "fakeLegL"));
+                Add(GameFields.Get<MeshRenderer>(dmg, "fakeLegR"));
+                var rends = GameFields.Get<List<Renderer>>(dmg, "ragdollBodyRends");
+                if (rends != null) foreach (var r in rends) Add(r);
+                var rt = GameFields.Get<Transform>(dmg, "ragdollTransform");
                 // the ragdoll root, unless it is (or contains) the soapbox itself
-                if (D_ragdollTransform(dmg) != null && (Soapbox == null || !Soapbox.transform.IsChildOf(D_ragdollTransform(dmg))))
-                    AddAll(D_ragdollTransform(dmg));
+                if (rt != null && (soapbox == null || !soapbox.transform.IsChildOf(rt))) AddAll(rt);
             }
 
             if (hideVehicle)
             {
-                foreach (var r in Car.GetComponentsInChildren<Renderer>(true))
-                    if (r is MeshRenderer || r is SkinnedMeshRenderer || r is LineRenderer) Add(r);
-                if (CC != null && !CC.transform.IsChildOf(Car.transform))
-                    foreach (var r in CC.GetComponentsInChildren<Renderer>(true))
-                        if (r is MeshRenderer || r is SkinnedMeshRenderer || r is LineRenderer) Add(r);
+                void AddVehicle(Component root)
+                {
+                    foreach (var r in root.GetComponentsInChildren<Renderer>(true))
+                        if ((r is MeshRenderer || r is SkinnedMeshRenderer || r is LineRenderer) && !IsText(r)) Add(r);
+                }
+                AddVehicle(HierarchyRoot);
+                if (cc != null && !cc.transform.IsChildOf(HierarchyRoot)) AddVehicle(cc);
             }
         }
 
@@ -204,8 +302,16 @@ namespace VRoidZeepkist.Game
             return any && (dist - prox).sqrMagnitude > 1e-6f;
         }
 
-        static IEnumerable<Renderer> Rends(List<MeshRenderer> l) { if (l != null) foreach (var r in l) yield return r; }
-        static IEnumerable<Renderer> Rends(Rigidbody rb) => rb != null ? rb.GetComponentsInChildren<Renderer>(true) : new Renderer[0];
+        static IEnumerable<Renderer> Rends(Transform t) => t != null ? t.GetComponentsInChildren<Renderer>(true) : new Renderer[0];
+
+        static Vector3 Center(Transform t)
+        {
+            if (t == null) return Vector3.zero;
+            var rb = t.GetComponent<Rigidbody>();
+            if (rb != null) return rb.worldCenterOfMass;
+            var r = t.GetComponentInChildren<Renderer>();
+            return r != null ? r.bounds.center : t.position;
+        }
 
         public bool TryGetAnchors(out Anchors a)
         {
@@ -213,11 +319,13 @@ namespace VRoidZeepkist.Game
             var car = CarTransform;
             if (car == null) return false;
             bool dead = IsDead;
-            var dmg = Damage;
+            var parts = dead ? DeadParts() : null;
+            bool deadParts = parts != null && parts[0] != null && parts[1] != null;
+            if (dead && !deadParts) dead = false; // no ragdoll info: treat as seated
 
             Vector3 torso;
-            if (dead && dmg != null && D_topRB(dmg) != null && D_bottomRB(dmg) != null)
-                torso = (D_topRB(dmg).worldCenterOfMass + D_bottomRB(dmg).worldCenterOfMass) * 0.5f;
+            if (dead)
+                torso = (Center(parts[0]) + Center(parts[1])) * 0.5f;
             else
             {
                 var ch = VisibleCharacter;
@@ -227,23 +335,23 @@ namespace VRoidZeepkist.Game
 
             Vector3 sL, sR, hL, hR, pL, pR, fL, fR;
             bool arms, legs;
-            if (dead && dmg != null)
+            if (dead)
             {
-                arms = Limb(Rends(D_leftArmRB(dmg)), torso, out sL, out hL) & Limb(Rends(D_rightArmRB(dmg)), torso, out sR, out hR);
-                legs = Limb(Rends(D_leftLegRB(dmg)), torso, out pL, out fL) & Limb(Rends(D_rightLegRB(dmg)), torso, out pR, out fR);
+                arms = Limb(Rends(parts[2]), torso, out sL, out hL) & Limb(Rends(parts[3]), torso, out sR, out hR);
+                legs = Limb(Rends(parts[4]), torso, out pL, out fL) & Limb(Rends(parts[5]), torso, out pR, out fR);
             }
             else
             {
-                arms = Limb(Rends(LeftArms), torso, out sL, out hL) & Limb(Rends(RightArms), torso, out sR, out hR);
-                legs = Limb(Rends(LeftLegs), torso, out pL, out fL) & Limb(Rends(RightLegs), torso, out pR, out fR);
+                arms = Limb(LeftArms, torso, out sL, out hL) & Limb(RightArms, torso, out sR, out hR);
+                legs = Limb(LeftLegs, torso, out pL, out fL) & Limb(RightLegs, torso, out pR, out fR);
             }
 
             // body frame
             Vector3 up, right;
             Vector3 pelvis = legs ? (pL + pR) * 0.5f : torso - car.up * 0.15f;
             Vector3 chest = arms ? (sL + sR) * 0.5f : torso + car.up * 0.15f;
-            if (dead && dmg != null && D_topRB(dmg) != null && D_bottomRB(dmg) != null)
-                up = D_topRB(dmg).worldCenterOfMass - D_bottomRB(dmg).worldCenterOfMass;
+            if (dead)
+                up = Center(parts[0]) - Center(parts[1]);
             else up = chest - pelvis;
             if (up.sqrMagnitude < 1e-6f) up = car.up;
             up.Normalize();
@@ -282,9 +390,9 @@ namespace VRoidZeepkist.Game
                 a.HasHead = true; a.Head = HatParent.position;
                 a.HasHeadRotation = true; a.HeadRotation = HatParent.rotation;
             }
-            else if (dead && dmg != null && D_topRB(dmg) != null)
+            else if (dead)
             {
-                a.HasHead = true; a.Head = D_topRB(dmg).worldCenterOfMass + up * 0.2f;
+                a.HasHead = true; a.Head = Center(parts[0]) + up * 0.2f;
             }
             return true;
         }
@@ -295,9 +403,9 @@ namespace VRoidZeepkist.Game
         public void DumpHierarchy()
         {
             var sb = new System.Text.StringBuilder();
-            sb.AppendLine($"[VRoidZeepkist] SetupCar '{Car.name}' at {Car.transform.position}, cc={(CC != null ? CC.name + " at " + CC.transform.position : "null")}");
+            sb.AppendLine($"[VRoidZeepkist] {(IsLocal ? "SetupCar" : "Online player")} '{Name}' at {Setup.transform.position}, cc={(CC != null ? CC.name + " at " + CC.transform.position : "null")}");
             sb.AppendLine($"  character={Describe(Character)} ragdollCharacter={Describe(RagdollCharacter)} visible={Describe(VisibleCharacter)}");
-            sb.AppendLine($"  arms L/R={LeftArms?.Count}/{RightArms?.Count} legs L/R={LeftLegs?.Count}/{RightLegs?.Count} hatParent={(HatParent != null ? HatParent.name : "null")} soapbox={Describe(Soapbox)} dead={IsDead}");
+            sb.AppendLine($"  arms L/R={LeftArms.Count}/{RightArms.Count} legs L/R={LeftLegs.Count}/{RightLegs.Count} hatParent={(HatParent != null ? HatParent.name : "null")} soapbox={Describe(Soapbox)} dead={IsDead}");
             int lines = 0;
             void Walk(Transform t, int depth)
             {
@@ -311,8 +419,8 @@ namespace VRoidZeepkist.Game
                 sb.AppendLine();
                 foreach (Transform c in t) Walk(c, depth + 1);
             }
-            Walk(Car.transform, 0);
-            if (CC != null && !CC.transform.IsChildOf(Car.transform)) Walk(CC.transform, 0);
+            Walk(HierarchyRoot, 0);
+            if (CC != null && !CC.transform.IsChildOf(HierarchyRoot)) Walk(CC.transform, 0);
             Plugin.Log.LogInfo(sb.ToString());
         }
 
