@@ -35,16 +35,35 @@ namespace VRoidZeepkist.Game
         public Rigidbody Body => Car.cc != null ? Car.cc.rb : null;
         public bool IsDead => Car.characterDamage != null && Car.characterDamage.isdead;
 
-        public int CharacterLayer => Car.character != null ? Car.character.gameObject.layer : Car.gameObject.layer;
-
-        /// <summary>False when the game itself hides the driver (e.g. some camera modes).</summary>
-        public bool GameShowsCharacter
+        /// <summary>Layer for the avatar: the soapbox's own layer, which every gameplay camera renders.</summary>
+        public int AvatarLayer
         {
             get
             {
-                if (IsDead) return true;
-                var c = Car.character;
-                return c == null || (c.enabled && c.gameObject.activeInHierarchy);
+                if (Car.soapbox != null) return Car.soapbox.gameObject.layer;
+                var ch = VisibleCharacter;
+                if (ch != null) return ch.gameObject.layer;
+                return CarTransform.gameObject.layer;
+            }
+        }
+
+        static bool Shown(Renderer r) => r != null && r.enabled && r.gameObject.activeInHierarchy;
+
+        /// <summary>
+        /// The skinned body of the default driver that is actually being drawn. Normally SetupCar.character,
+        /// but if that one is unused we take any active skinned mesh in the soapbox.
+        /// </summary>
+        public SkinnedMeshRenderer VisibleCharacter
+        {
+            get
+            {
+                if (Shown(Car.character)) return Car.character;
+                foreach (var smr in Car.GetComponentsInChildren<SkinnedMeshRenderer>(false))
+                    if (Shown(smr) && smr != Car.ragdollCharacter) return smr;
+                if (Car.cc != null)
+                    foreach (var smr in Car.cc.GetComponentsInChildren<SkinnedMeshRenderer>(false))
+                        if (Shown(smr) && smr != Car.ragdollCharacter) return smr;
+                return Car.character;
             }
         }
 
@@ -59,6 +78,8 @@ namespace VRoidZeepkist.Game
 
             Add(Car.character);
             Add(Car.ragdollCharacter);
+            foreach (var smr in Car.GetComponentsInChildren<SkinnedMeshRenderer>(true)) Add(smr);
+            if (Car.cc != null) foreach (var smr in Car.cc.GetComponentsInChildren<SkinnedMeshRenderer>(true)) Add(smr);
             AddList(Car.leftArms); AddList(Car.rightArms); AddList(Car.leftLegs); AddList(Car.rightLegs);
             AddAll(Car.hatParent);
             if (Car.theHat != null) AddAll(Car.theHat);
@@ -170,8 +191,12 @@ namespace VRoidZeepkist.Game
             Vector3 torso;
             if (dead && dmg != null && dmg.topRB != null && dmg.bottomRB != null)
                 torso = (dmg.topRB.worldCenterOfMass + dmg.bottomRB.worldCenterOfMass) * 0.5f;
-            else if (Car.character != null) torso = Car.character.bounds.center;
-            else torso = car.position + car.up * 0.5f;
+            else
+            {
+                var ch = VisibleCharacter;
+                torso = ch != null && ch.gameObject.activeInHierarchy ? ch.bounds.center : car.position + car.up * 0.5f;
+                if (!Valid(torso) || (torso - car.position).sqrMagnitude > 16f) torso = car.position + car.up * 0.5f;
+            }
 
             Vector3 sL, sR, hL, hR, pL, pR, fL, fR;
             bool arms, legs;
@@ -215,6 +240,12 @@ namespace VRoidZeepkist.Game
                 Swap(ref sL, ref sR); Swap(ref hL, ref hR); Swap(ref pL, ref pR); Swap(ref fL, ref fR);
             }
 
+            // reject measurements that are clearly not on this soapbox (unused / parked objects)
+            float maxDist = dead ? 200f : 4f;
+            if (!Valid(pelvis) || (pelvis - car.position).magnitude > maxDist) return false;
+            if (arms && (!Valid(hL) || !Valid(hR) || (hL - pelvis).magnitude > maxDist * 0.5f || (hR - pelvis).magnitude > maxDist * 0.5f)) arms = false;
+            if (legs && (!Valid(fL) || !Valid(fR) || (fL - pelvis).magnitude > maxDist * 0.5f || (fR - pelvis).magnitude > maxDist * 0.5f)) legs = false;
+
             a.Up = up; a.Right = right; a.Forward = fwd;
             a.Pelvis = pelvis;
             a.HasArms = arms; a.ShoulderL = sL; a.ShoulderR = sR; a.HandL = hL; a.HandR = hR;
@@ -230,6 +261,35 @@ namespace VRoidZeepkist.Game
             }
             return true;
         }
+
+        static bool Valid(Vector3 v) => !(float.IsNaN(v.x) || float.IsNaN(v.y) || float.IsNaN(v.z) || float.IsInfinity(v.x) || float.IsInfinity(v.y) || float.IsInfinity(v.z));
+
+        /// <summary>Writes the soapbox hierarchy to the log so problems can be diagnosed from LogOutput.log.</summary>
+        public void DumpHierarchy()
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine($"[VRoidZeepkist] SetupCar '{Car.name}' at {Car.transform.position}, cc={(Car.cc != null ? Car.cc.name + " at " + Car.cc.transform.position : "null")}");
+            sb.AppendLine($"  character={Describe(Car.character)} ragdollCharacter={Describe(Car.ragdollCharacter)} visible={Describe(VisibleCharacter)}");
+            sb.AppendLine($"  arms L/R={Car.leftArms?.Count}/{Car.rightArms?.Count} legs L/R={Car.leftLegs?.Count}/{Car.rightLegs?.Count} hatParent={(Car.hatParent != null ? Car.hatParent.name : "null")} soapbox={Describe(Car.soapbox)} dead={IsDead}");
+            int lines = 0;
+            void Walk(Transform t, int depth)
+            {
+                if (lines++ > 250 || depth > 12) return;
+                var comps = new System.Collections.Generic.List<string>();
+                foreach (var c in t.GetComponents<Component>()) if (c != null && !(c is Transform)) comps.Add(c.GetType().Name);
+                var r = t.GetComponent<Renderer>();
+                sb.Append(' ', 2 + depth * 2).Append(t.name).Append(t.gameObject.activeSelf ? "" : " (inactive)")
+                  .Append(" L").Append(t.gameObject.layer).Append(" [").Append(string.Join(",", comps.ToArray())).Append(']');
+                if (r != null) sb.Append(" rend enabled=").Append(r.enabled).Append(" center=").Append(r.bounds.center);
+                sb.AppendLine();
+                foreach (Transform c in t) Walk(c, depth + 1);
+            }
+            Walk(Car.transform, 0);
+            if (Car.cc != null && !Car.cc.transform.IsChildOf(Car.transform)) Walk(Car.cc.transform, 0);
+            Plugin.Log.LogInfo(sb.ToString());
+        }
+
+        static string Describe(Renderer r) => r == null ? "null" : $"{r.name}(active={r.gameObject.activeInHierarchy},enabled={r.enabled},layer={r.gameObject.layer})";
 
         static void Swap(ref Vector3 a, ref Vector3 b) { var t = a; a = b; b = t; }
 

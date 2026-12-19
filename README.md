@@ -13,8 +13,8 @@ Grab a zip from [`release/`](release/):
 
 | File | Use it when |
 |---|---|
-| `VRoidZeepkist-1.0.0-with-BepInEx.zip` | You have never modded Zeepkist (includes the BepInEx 5 mod loader) |
-| `VRoidZeepkist-1.0.0.zip` | You already have BepInEx / Modkist / ZeepSDK mods |
+| `VRoidZeepkist-1.0.1-with-BepInEx.zip` | You have never modded Zeepkist (includes the BepInEx 5 mod loader) |
+| `VRoidZeepkist-1.0.1.zip` | You already have BepInEx / Modkist / ZeepSDK mods |
 
 1. Steam → right-click Zeepkist → *Manage* → *Browse local files*.
 2. Drag everything from the zip into that folder.

@@ -35,17 +35,27 @@ namespace VRoidZeepkist.Game
         public static AvatarDriver Create(SetupCar car, VrmTemplate template)
         {
             var go = new GameObject("VRoidZeepkist_Driver");
+            DontDestroyOnLoad(go); // removes itself when its soapbox is gone
             var d = go.AddComponent<AvatarDriver>();
             d.Car = car;
             d._template = template;
             d._rig = new GameRig(car);
-            d._av = new AvatarInstance(template, d._rig.CharacterLayer, go.transform);
+            d._av = new AvatarInstance(template, d._rig.AvatarLayer, go.transform);
+            Plugin.Log.LogInfo($"Attached avatar '{template.Title}' to soapbox '{car.name}' (layer {d._rig.AvatarLayer}, {d._av.Renderers.Length} renderers)");
+            try { d._rig.DumpHierarchy(); } catch (System.Exception e) { Plugin.Log.LogWarning("Hierarchy dump failed: " + e.Message); }
             d._pose = new HumanPose { muscles = new float[HumanTrait.MuscleCount] };
             d._poseB = new HumanPose { muscles = new float[HumanTrait.MuscleCount] };
             return d;
         }
 
         public VrmTemplate Template => _template;
+
+        public void Dump()
+        {
+            _rig.DumpHierarchy();
+            foreach (var r in _av.Renderers)
+                if (r != null) Plugin.Log.LogInfo($"  avatar renderer {r.name}: enabled={r.enabled} active={r.gameObject.activeInHierarchy} layer={r.gameObject.layer} bounds={r.bounds.center}/{r.bounds.size} shader={(r.sharedMaterial != null ? r.sharedMaterial.shader.name : "none")}");
+        }
 
         void OnDestroy()
         {
@@ -64,9 +74,27 @@ namespace VRoidZeepkist.Game
             }
         }
 
+        int _errors;
+        int _frames;
+        Vector3 _lastPelvisLocal;
+        bool _havePelvisLocal;
+        public string DebugLine = "";
+
         void LateUpdate()
         {
             if (Car == null || _av == null) { Destroy(gameObject); return; }
+            try { Tick(); }
+            catch (System.Exception e)
+            {
+                if (_errors++ < 5) Plugin.Log.LogError("Avatar update failed: " + e);
+                DebugLine = "Error: " + e.Message;
+                // never leave the player invisible: show the default character again
+                _rig.RestoreAll();
+            }
+        }
+
+        void Tick()
+        {
             var mode = Plugin.Mode.Value;
             if (mode == AvatarMode.Off) { Destroy(gameObject); return; }
 
@@ -75,11 +103,21 @@ namespace VRoidZeepkist.Game
             bool onFoot = mode == AvatarMode.OnFoot && !dead;
             _rig.ApplyHiding(mode == AvatarMode.OnFoot);
 
-            bool visible = _rig.GameShowsCharacter;
-            _av.SetVisible(visible);
-            if (!visible) return;
+            _av.SetVisible(true);
 
             bool haveAnchors = _rig.TryGetAnchors(out var a);
+            var carT = _rig.CarTransform;
+            if (haveAnchors && !dead) { _lastPelvisLocal = carT.InverseTransformPoint(a.Pelvis); _havePelvisLocal = true; }
+            if (!haveAnchors && !dead)
+            {
+                // could not measure the default driver: sit in the soapbox using its own frame
+                a = new Anchors
+                {
+                    Up = carT.up, Forward = carT.forward, Right = carT.right,
+                    Pelvis = _havePelvisLocal ? carT.TransformPoint(_lastPelvisLocal) : carT.position + carT.up * 0.25f,
+                };
+                haveAnchors = true;
+            }
             if (haveAnchors && !dead)
             {
                 // the default character's height, averaged over the first frames
@@ -110,7 +148,11 @@ namespace VRoidZeepkist.Game
 
             if (onFoot) SolveOnFoot(lib, s);
             else if (haveAnchors) SolveFromAnchors(a, s, dead, lib);
-            else { root.position = _rig.CarTransform.position; root.rotation = _rig.CarTransform.rotation; _av.ResetHumanoidToRest(); }
+            else { root.position = carT.position; root.rotation = carT.rotation; _av.ResetHumanoidToRest(); }
+
+            _frames++;
+            DebugLine = $"{Car.name}: avatar {(root.position - carT.position).magnitude:0.00} m from soapbox, scale {s:0.000}, measured {(_gameHeight > 0 ? _gameHeight.ToString("0.00") + " m" : "-")}, anchors {(haveAnchors ? "ok" : "none")}{(dead ? ", crashed" : "")}";
+            if (_frames == 5 || _frames == 300) Plugin.Log.LogInfo("Avatar status: " + DebugLine + $", root {root.position}, car {carT.position}");
 
             if (_av.Springs != null)
             {

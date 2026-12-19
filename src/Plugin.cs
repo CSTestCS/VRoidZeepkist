@@ -19,7 +19,7 @@ namespace VRoidZeepkist
     {
         public const string Guid = "com.vroidzeepkist.avatar";
         public const string Name = "VRoid Zeepkist";
-        public const string Version = "1.0.0";
+        public const string Version = "1.0.1";
         public const float FallbackHeight = 1.0f;
 
         internal static ManualLogSource Log;
@@ -308,11 +308,26 @@ namespace VRoidZeepkist
             GUILayout.Space(6);
             GUILayout.Label("<b>Status</b>");
             GUILayout.Label(_loading != null ? "Loading..." : _status);
+            int live = _drivers.Values.Count(d => d != null);
+            GUILayout.Label(live == 0
+                ? (Mode.Value == AvatarMode.Off ? "Mode is Off." : _template == null ? "No avatar loaded yet." : "No soapbox in this scene yet (start a level).")
+                : $"Avatar attached to {live} soapbox(es):");
+            foreach (var d in _drivers.Values) if (d != null && !string.IsNullOrEmpty(d.DebugLine)) GUILayout.Label("  " + d.DebugLine);
+            if (GUILayout.Button("Write diagnostics to log")) WriteDiagnostics();
             GUILayout.Label("Only you see your avatar. Other players still see the normal Zeepkist character.");
 
             GUILayout.EndScrollView();
             if (GUILayout.Button("Close")) SetMenu(false);
             GUI.DragWindow();
+        }
+
+        void WriteDiagnostics()
+        {
+            Log.LogInfo($"Diagnostics: mode={Mode.Value} template={(_template != null ? _template.Title + " h=" + _template.Height : "none")} status={_status}");
+            Log.LogInfo($"Diagnostics: SetupCar objects in scene: {FindObjectsOfType<SetupCar>().Length}, drivers: {_drivers.Count}");
+            foreach (var d in _drivers.Values)
+                if (d != null) { Log.LogInfo("Diagnostics: " + d.DebugLine); d.Dump(); }
+            _status = "Diagnostics written to BepInEx\\LogOutput.log";
         }
 
         static void OpenFolder(string path)
