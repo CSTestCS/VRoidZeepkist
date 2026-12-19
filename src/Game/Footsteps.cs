@@ -1,78 +1,90 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using VRoidZeepkist.Formats;
 using UnityEngine;
 
 namespace VRoidZeepkist.Game
 {
     /// <summary>
-    /// Light footstep sounds, synthesised at start-up (soft filtered-noise tap + a small low thump), in a few
+    /// Footstep sounds: one of several synthesised presets (see StepSynth) or the player's own .wav files, in a few
     /// variations so consecutive steps never sound identical. Played through the game's own FMOD audio engine
     /// (so it uses the game's output device), falling back to Unity audio if FMOD is not usable.
     /// </summary>
     public static class Footsteps
     {
-        const int SampleRate = 44100;
         const int Variants = 4;
-        static float[][] _pcm;
-        static bool _initDone;
+        const float MinDistance = 3f, MaxDistance = 45f;
+        static List<StepSample> _samples;
+        static StepSound _loaded = (StepSound)(-1);
         static FmodFootsteps _fmod;
         static UnityFootsteps _unity;
+        static bool _fmodBroken;
         static int _next;
-        const float MinDistance = 3f, MaxDistance = 45f;
         static readonly System.Random Rng = new System.Random();
+
+        /// <summary>Text shown in the menu about the current sound set (e.g. which custom files were found).</summary>
+        public static string Info = "";
+
+        /// <summary>Forget the current sounds; they are rebuilt with the chosen preset on the next step.</summary>
+        public static void Reset()
+        {
+            try { _fmod?.Release(); } catch { }
+            _fmod = null;
+            _unity?.Release();
+            _unity = null;
+            _samples = null;
+            _loaded = (StepSound)(-1);
+        }
 
         static void Init()
         {
-            if (_initDone) return;
-            _initDone = true;
-            _pcm = new float[Variants][];
-            for (int v = 0; v < Variants; v++) _pcm[v] = Synth(v);
-            try
+            var want = Plugin.FootstepSound.Value;
+            if (_samples != null && want == _loaded) return;
+            Reset();
+            _loaded = want;
+            if (want == StepSound.Custom)
             {
-                _fmod = new FmodFootsteps();
-                if (!_fmod.Init(_pcm, SampleRate)) _fmod = null;
+                var msgs = new List<string>();
+                _samples = StepSynth.LoadFolder(Plugin.FootstepFolder, msgs);
+                foreach (var m in msgs) Plugin.Log.LogWarning("Footstep sound " + m);
+                Info = _samples.Count > 0
+                    ? $"{_samples.Count} custom sound(s): {string.Join(", ", _samples.Select(x => x.Name).Take(6).ToArray())}{(_samples.Count > 6 ? ", ..." : "")}"
+                    : "No .wav files in the Footsteps folder, using Sneakers.";
+                if (msgs.Count > 0) Info += "  Problems: " + string.Join("; ", msgs.ToArray());
+                if (_samples.Count == 0) _samples = StepSynth.Make(StepSound.Sneakers, Variants);
             }
-            catch (Exception e)
+            else
             {
-                Plugin.Log.LogWarning("FMOD footsteps unavailable, using Unity audio: " + e.Message);
-                _fmod = null;
+                _samples = StepSynth.Make(want, Variants);
+                Info = "";
+            }
+            if (!_fmodBroken)
+            {
+                try
+                {
+                    _fmod = new FmodFootsteps();
+                    if (!_fmod.Init(_samples)) { _fmod = null; _fmodBroken = true; }
+                }
+                catch (Exception e)
+                {
+                    Plugin.Log.LogWarning("FMOD footsteps unavailable, using Unity audio: " + e.Message);
+                    _fmod = null;
+                    _fmodBroken = true;
+                }
             }
             if (_fmod == null)
             {
-                try { _unity = new UnityFootsteps(_pcm, SampleRate); }
+                try { _unity = new UnityFootsteps(_samples); }
                 catch (Exception e) { Plugin.Log.LogWarning("Footstep audio unavailable: " + e.Message); }
             }
         }
 
-        /// <summary>A light step: short soft tap with a gentle low "thud" underneath.</summary>
-        static float[] Synth(int variant)
+        /// <summary>Plays one step at full volume in front of the camera (menu preview button).</summary>
+        public static void Preview(float pitch)
         {
-            var rng = new System.Random(1234 + variant * 977);
-            int n = (int)(0.12f * SampleRate);
-            var d = new float[n];
-            float lp = 0, lp2 = 0, peak = 0;
-            float thumpHz = 85f + variant * 9f;
-            float lpCoef = 0.28f + 0.05f * variant;   // brightness differs per variation
-            float scuffAt = 0.018f + 0.004f * variant; // heel then toe
-            for (int i = 0; i < n; i++)
-            {
-                float t = i / (float)SampleRate;
-                float noise = (float)(rng.NextDouble() * 2 - 1);
-                lp += (noise - lp) * lpCoef;          // soften the noise
-                lp2 += (lp - lp2) * 0.03f;            // remove rumble
-                float hp = lp - lp2;
-                float attack = 1f - Mathf.Exp(-t / 0.0015f);
-                float env = attack * Mathf.Exp(-t / 0.016f);
-                float env2 = t > scuffAt ? 0.45f * Mathf.Exp(-(t - scuffAt) / 0.022f) : 0f;
-                float thump = Mathf.Sin(2f * Mathf.PI * thumpHz * t) * attack * Mathf.Exp(-t / 0.03f) * 0.5f;
-                float x = hp * (env + env2) + thump;
-                d[i] = x;
-                peak = Mathf.Max(peak, Mathf.Abs(x));
-            }
-            float norm = peak > 1e-5f ? 0.55f / peak : 1f;
-            for (int i = 0; i < n; i++) d[i] *= norm;
-            // tiny fade at the end
-            for (int i = 0; i < 200 && i < n; i++) d[n - 1 - i] *= i / 200f;
-            return d;
+            var cam = Camera.main;
+            Play(cam != null ? cam.transform.position : Vector3.zero, pitch, Mathf.Max(Plugin.FootstepVolume.Value, 0.05f));
         }
 
         /// <param name="pitch">base pitch for this foot (left and right differ slightly)</param>
@@ -92,7 +104,8 @@ namespace VRoidZeepkist.Game
             }
             if (volume <= 0.001f) return;
             Init();
-            int v = _next = (_next + 1 + Rng.Next(Variants - 1)) % Variants; // never the same sample twice in a row
+            int count = _samples.Count;
+            int v = count <= 1 ? 0 : _next = (_next + 1 + Rng.Next(count - 1)) % count; // never the same sample twice in a row
             float p = pitch * (1f + ((float)Rng.NextDouble() * 2f - 1f) * 0.035f);
             float vol = volume * (0.85f + 0.15f * (float)Rng.NextDouble());
             try
@@ -104,7 +117,8 @@ namespace VRoidZeepkist.Game
             {
                 Plugin.Log.LogWarning("Footstep playback failed, switching to Unity audio: " + e.Message);
                 _fmod = null;
-                if (_unity == null) try { _unity = new UnityFootsteps(_pcm, SampleRate); } catch { }
+                _fmodBroken = true;
+                if (_unity == null) try { _unity = new UnityFootsteps(_samples); } catch { }
             }
         }
     }
@@ -115,20 +129,20 @@ namespace VRoidZeepkist.Game
         FMOD.Sound[] _sounds;
         FMOD.ChannelGroup _group;
 
-        public bool Init(float[][] pcm, int rate)
+        public bool Init(List<StepSample> samples)
         {
             var core = FMODUnity.RuntimeManager.CoreSystem;
-            _sounds = new FMOD.Sound[pcm.Length];
-            for (int i = 0; i < pcm.Length; i++)
+            _sounds = new FMOD.Sound[samples.Count];
+            for (int i = 0; i < samples.Count; i++)
             {
-                var bytes = new byte[pcm[i].Length * 4];
-                Buffer.BlockCopy(pcm[i], 0, bytes, 0, bytes.Length);
+                var bytes = new byte[samples[i].Pcm.Length * 4];
+                Buffer.BlockCopy(samples[i].Pcm, 0, bytes, 0, bytes.Length);
                 var ex = new FMOD.CREATESOUNDEXINFO
                 {
                     cbsize = System.Runtime.InteropServices.Marshal.SizeOf(typeof(FMOD.CREATESOUNDEXINFO)),
                     length = (uint)bytes.Length,
                     numchannels = 1,
-                    defaultfrequency = rate,
+                    defaultfrequency = samples[i].Rate,
                     format = FMOD.SOUND_FORMAT.PCMFLOAT,
                 };
                 var res = core.createSound(bytes, FMOD.MODE.OPENMEMORY | FMOD.MODE.OPENRAW | FMOD.MODE.CREATESAMPLE, ref ex, out _sounds[i]);
@@ -136,6 +150,13 @@ namespace VRoidZeepkist.Game
             }
             _group = FindSfxGroup(core);
             return true;
+        }
+
+        public void Release()
+        {
+            if (_sounds == null) return;
+            foreach (var snd in _sounds) if (snd.hasHandle()) snd.release();
+            _sounds = null;
         }
 
         /// <summary>Route through the game's sound-effects bus if we can find it, so the game's volume slider applies.</summary>
@@ -195,15 +216,17 @@ namespace VRoidZeepkist.Game
         readonly AudioSource[] _sources = new AudioSource[12];
         int _next;
 
-        public UnityFootsteps(float[][] pcm, int rate)
+        GameObject _go;
+
+        public UnityFootsteps(List<StepSample> samples)
         {
-            _clips = new AudioClip[pcm.Length];
-            for (int i = 0; i < pcm.Length; i++)
+            _clips = new AudioClip[samples.Count];
+            for (int i = 0; i < samples.Count; i++)
             {
-                _clips[i] = AudioClip.Create("vroid_step" + i, pcm[i].Length, 1, rate, false);
-                _clips[i].SetData(pcm[i], 0);
+                _clips[i] = AudioClip.Create("vroid_step" + i, samples[i].Pcm.Length, 1, samples[i].Rate, false);
+                _clips[i].SetData(samples[i].Pcm, 0);
             }
-            var go = new GameObject("VRoidZeepkist_Footsteps");
+            var go = _go = new GameObject("VRoidZeepkist_Footsteps");
             UnityEngine.Object.DontDestroyOnLoad(go);
             for (int i = 0; i < _sources.Length; i++)
             {
@@ -215,6 +238,12 @@ namespace VRoidZeepkist.Game
                 s.dopplerLevel = 0f;
                 _sources[i] = s;
             }
+        }
+
+        public void Release()
+        {
+            if (_go) UnityEngine.Object.Destroy(_go);
+            foreach (var c in _clips) if (c) UnityEngine.Object.Destroy(c);
         }
 
         public void Play(int variant, float pan, float pitch, float volume)

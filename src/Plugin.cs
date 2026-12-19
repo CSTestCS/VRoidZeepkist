@@ -19,7 +19,7 @@ namespace VRoidZeepkist
     {
         public const string Guid = "com.vroidzeepkist.avatar";
         public const string Name = "VRoid Zeepkist";
-        public const string Version = "1.0.3";
+        public const string Version = "1.0.4";
         public const float FallbackHeight = 1.0f;
 
         internal static ManualLogSource Log;
@@ -33,12 +33,13 @@ namespace VRoidZeepkist
         public static ConfigEntry<string> ShaderOverride;
         public static ConfigEntry<float> WalkSpeed, RunSpeed, SprintSpeed, MaxAnimationSpeed;
         public static ConfigEntry<bool> Footsteps;
+        public static ConfigEntry<StepSound> FootstepSound;
         public static ConfigEntry<float> FootstepVolume, FootstepPitch, FootstepPitchDifference;
         public static ConfigEntry<bool> OtherPlayersAsAvatars, OtherPlayersFootsteps;
         public static ConfigEntry<KeyboardShortcut> MenuKey;
 
         public static AnimationLibrary Animations;
-        public static string RootFolder, AvatarFolder, AnimationFolder, ConfigFolder;
+        public static string RootFolder, AvatarFolder, AnimationFolder, ConfigFolder, FootstepFolder;
 
         /// <summary>One loaded (or loading) avatar file. Several can be loaded at once when other players get avatars too.</summary>
         sealed class Entry
@@ -91,6 +92,7 @@ namespace VRoidZeepkist
             SprintSpeed = Config.Bind("OnFoot", "SprintSpeed", 9f, "Speed (m/s) at which the Sprint clip plays at normal speed.");
             MaxAnimationSpeed = Config.Bind("OnFoot", "MaxAnimationSpeed", 3f, "Fastest the run cycle may be sped up when the soapbox goes very fast.");
             Footsteps = Config.Bind("Footsteps", "Enabled", true, "Play a light footstep sound whenever a foot touches the ground in On Foot mode.");
+            FootstepSound = Config.Bind("Footsteps", "Sound", StepSound.Sneakers, "Which footstep sound to use. Custom = your own .wav files from VRoidZeepkist\\Footsteps (one is picked at random for each step).");
             FootstepVolume = Config.Bind("Footsteps", "Volume", 0.5f, new ConfigDescription("Footstep volume.", new AcceptableValueRange<float>(0f, 1f)));
             FootstepPitch = Config.Bind("Footsteps", "Pitch", 1f, new ConfigDescription("Base pitch of the footsteps.", new AcceptableValueRange<float>(0.5f, 2f)));
             FootstepPitchDifference = Config.Bind("Footsteps", "PitchDifference", 0.07f, new ConfigDescription("How much higher the right foot sounds than the left foot (0.07 = 7%).", new AcceptableValueRange<float>(0f, 0.3f)));
@@ -102,11 +104,13 @@ namespace VRoidZeepkist
             AvatarFolder = Path.Combine(RootFolder, "Avatars");
             AnimationFolder = Path.Combine(RootFolder, "Animations");
             ConfigFolder = Path.Combine(RootFolder, "AvatarConfigs");
+            FootstepFolder = Path.Combine(RootFolder, "Footsteps");
             try
             {
                 Directory.CreateDirectory(AvatarFolder);
                 Directory.CreateDirectory(AnimationFolder);
                 Directory.CreateDirectory(ConfigFolder);
+                Directory.CreateDirectory(FootstepFolder);
             }
             catch (Exception e) { Log.LogError("Could not create folders: " + e.Message); }
 
@@ -119,6 +123,7 @@ namespace VRoidZeepkist
             ShaderOverride.SettingChanged += (_, __) => RebuildAll();
             OtherPlayersAsAvatars.SettingChanged += (_, __) => _nextScan = 0;
             Mode.SettingChanged += (_, __) => _nextScan = 0;
+            FootstepSound.SettingChanged += (_, __) => VRoidZeepkist.Game.Footsteps.Reset();
 
             RefreshFileList();
             ReloadAnimations();
@@ -471,6 +476,35 @@ namespace VRoidZeepkist
             Footsteps.Value = GUILayout.Toggle(Footsteps.Value, " Footstep sounds");
             if (Footsteps.Value)
             {
+                GUILayout.Label("Sound:");
+                var sounds = (StepSound[])Enum.GetValues(typeof(StepSound));
+                for (int i = 0; i < sounds.Length; i += 2)
+                {
+                    GUILayout.BeginHorizontal();
+                    for (int j = i; j < i + 2 && j < sounds.Length; j++)
+                    {
+                        bool on = FootstepSound.Value == sounds[j];
+                        if (GUILayout.Toggle(on, StepSynth.Label(sounds[j]), "Button") && !on)
+                        {
+                            FootstepSound.Value = sounds[j];
+                            VRoidZeepkist.Game.Footsteps.Preview(FootstepPitch.Value);
+                        }
+                    }
+                    GUILayout.EndHorizontal();
+                }
+                if (FootstepSound.Value == StepSound.Custom)
+                {
+                    GUILayout.Label("Put .wav files in VRoidZeepkist\\Footsteps (one is picked at random per step).");
+                    if (!string.IsNullOrEmpty(VRoidZeepkist.Game.Footsteps.Info)) GUILayout.Label(VRoidZeepkist.Game.Footsteps.Info);
+                    GUILayout.BeginHorizontal();
+                    if (GUILayout.Button("Open Footsteps Folder")) OpenFolder(FootstepFolder);
+                    if (GUILayout.Button("Reload sounds")) VRoidZeepkist.Game.Footsteps.Reset();
+                    GUILayout.EndHorizontal();
+                }
+                GUILayout.BeginHorizontal();
+                if (GUILayout.Button("Play left foot")) VRoidZeepkist.Game.Footsteps.Preview(FootstepPitch.Value);
+                if (GUILayout.Button("Play right foot")) VRoidZeepkist.Game.Footsteps.Preview(FootstepPitch.Value * (1f + FootstepPitchDifference.Value));
+                GUILayout.EndHorizontal();
                 Slider("Volume", FootstepVolume, 0f, 1f, "0%");
                 Slider("Pitch", FootstepPitch, 0.5f, 2f, "x0.00");
                 Slider("Left / right foot difference", FootstepPitchDifference, 0f, 0.3f, "0%");

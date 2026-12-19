@@ -39,7 +39,10 @@ USING IT
               loaded every time that avatar is loaded.
     Footsteps light footstep sounds in On Foot mode whenever a foot lands. Left and
               right foot have a slightly different pitch (adjustable), plus a
-              little random variation. Volume / pitch sliders in the menu.
+              little random variation. Choose the sound: Sneakers (road), Hard
+              shoes (road), Heels, Boots, Barefoot, Soft ground (sand / grass) or
+              Custom (your own .wav files in Zeepkist\VRoidZeepkist\Footsteps).
+              Volume / pitch sliders and "Play" preview buttons are in the menu.
     Other players
               "Show other players as random avatars" gives every other player a
               random avatar from your Avatars folder, in the same mode as you

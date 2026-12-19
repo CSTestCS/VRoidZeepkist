@@ -40,8 +40,10 @@ for the full player guide and [`package/Animations-README.txt`](package/Animatio
   trimming and hiding, applied live and saved to `VRoidZeepkist/AvatarConfigs/<avatar>.cfg`,
   which loads automatically with that avatar. Glow now only appears where the avatar has a glow map
   (this fixes VRoid hair that glowed).
-- **Footsteps** in On Foot mode: a light synthesized step whenever a foot lands, with a slightly
-  different pitch per foot plus small random variation. Played through the game's FMOD SFX bus.
+- **Footsteps** in On Foot mode: a step whenever a foot lands, with a slightly different pitch per
+  foot plus small random variation. Sounds: Sneakers (road, default), Hard shoes, Heels, Boots,
+  Barefoot, Soft ground (all synthesized, heel + toe impacts with sole resonances) or Custom `.wav`
+  files from `VRoidZeepkist/Footsteps`. Played through the game's FMOD SFX bus.
 - **Other players as avatars** (optional): every online player gets a random avatar from your
   Avatars folder, in the same mode as you. Visual only, on your screen only.
 
