@@ -29,6 +29,11 @@ USING IT
     Height    the avatar keeps its own proportions and is scaled so it is as
               tall as the default Zeepkist character. The slider multiplies that.
     Hair & clothes physics, blinking, flat shading toggles.
+    Animation speeds  (On Foot mode) set the speed (km/h) at which each animation
+              plays: Idle only below X, Walk at, Run at, Sprint at, plus how much
+              the run cycle may be sped up at very high speed. Between two of
+              those speeds the animations blend. The menu shows your current speed
+              and which animation is playing, so you can tune it while driving.
     Materials Editor
               fix parts that glow, look see-through or show the wrong side.
               Per material: transparency (Auto/Solid/Cutout/Blended), glow

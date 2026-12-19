@@ -32,7 +32,8 @@ for the full player guide and [`package/Animations-README.txt`](package/Animatio
   scaled uniformly to it (proportions untouched). Adjustable with a multiplier or an absolute height.
 - **Seated mode**: the avatar's hips, arms (including the "arms up" move), legs and head follow the
   default character, and it follows the ragdoll when you crash. Optional Mixamo *Sit* clip for the base pose.
-- **On Foot mode**: idle / walk / run / sprint blending by speed, playback rate matched to speed,
+- **On Foot mode**: idle / walk / run / sprint blending by speed (the speed of each clip is adjustable
+  in the menu, with a live readout of your speed and the playing clip), playback rate matched to speed,
   fall clip when airborne, faces the travel direction, sticks to the track surface (loops included).
 - **VRM spring bones** (hair, skirts) with colliders, and automatic blinking.
 - In-game **F8 menu**: choose avatar, mode, height, toggles, open the avatar / animation folders.

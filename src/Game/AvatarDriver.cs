@@ -80,6 +80,9 @@ namespace VRoidZeepkist.Game
         Vector3 _lastPelvisLocal;
         bool _havePelvisLocal;
         public string DebugLine = "";
+        /// <summary>On-foot mode: current speed (m/s) and which clips are playing, for the menu.</summary>
+        public float CurrentSpeed;
+        public string AnimationInfo = "";
 
         void LateUpdate()
         {
@@ -367,23 +370,30 @@ namespace VRoidZeepkist.Game
                 return;
             }
 
-            // --- locomotion blend
-            float walkS = Mathf.Max(0.1f, Plugin.WalkSpeed.Value);
-            float runS = Mathf.Max(walkS + 0.1f, Plugin.RunSpeed.Value);
-            float sprintS = Mathf.Max(runS + 0.1f, Plugin.SprintSpeed.Value);
+            // --- locomotion blend: each clip has a speed (adjustable in the menu) where it plays fully and at
+            // normal rate; between two of those speeds the clips cross-fade.
+            float idleS = Mathf.Max(0f, Plugin.IdleSpeed.Value);
+            float walkS = Mathf.Max(idleS + 0.05f, Plugin.WalkSpeed.Value);
+            float runS = Mathf.Max(walkS + 0.05f, Plugin.RunSpeed.Value);
+            float sprintS = Mathf.Max(runS + 0.05f, Plugin.SprintSpeed.Value);
             var walk = lib.Walk ?? lib.Run;
             var run = lib.Run ?? lib.Walk;
             var sprint = lib.Sprint ?? run;
             var idle = lib.Idle;
 
             HumanoidClip ca, cb; float w, natural;
-            if (speed < walkS) { ca = idle; cb = walk; w = speed / walkS; natural = walkS; }
-            else if (speed < runS) { ca = walk; cb = run; w = (speed - walkS) / (runS - walkS); natural = Mathf.Lerp(walkS, runS, w); }
-            else { ca = run; cb = sprint; w = Mathf.Clamp01((speed - runS) / (sprintS - runS)); natural = Mathf.Lerp(runS, sprintS, w); }
+            string na, nb;
+            if (speed <= idleS) { ca = idle; cb = walk; w = 0; natural = walkS; na = "Idle"; nb = "Walk"; }
+            else if (speed < walkS) { ca = idle; cb = walk; w = (speed - idleS) / (walkS - idleS); natural = walkS; na = "Idle"; nb = "Walk"; }
+            else if (speed < runS) { ca = walk; cb = run; w = (speed - walkS) / (runS - walkS); natural = Mathf.Lerp(walkS, runS, w); na = "Walk"; nb = "Run"; }
+            else { ca = run; cb = sprint; w = Mathf.Clamp01((speed - runS) / (sprintS - runS)); natural = Mathf.Lerp(runS, sprintS, w); na = "Run"; nb = "Sprint"; }
             if (ca == null && cb == null) { ca = cb = idle; w = 0; }
             if (ca == null) { ca = cb; w = 1; }
             if (cb == null) { cb = ca; w = 0; }
             if (ca == null) { _av.ResetHumanoidToRest(); return; }
+            CurrentSpeed = speed;
+            AnimationInfo = w < 0.02f ? na : w > 0.98f ? nb : $"{na} {Mathf.RoundToInt((1 - w) * 100)}% / {nb} {Mathf.RoundToInt(w * 100)}%";
+            if (_airTime > 0.25f && lib.Fall != null) AnimationInfo = "Fall";
 
             float rate = Mathf.Clamp(speed / natural, 0.6f, Mathf.Max(1f, Plugin.MaxAnimationSpeed.Value));
             float cycle = Mathf.Lerp(ca == idle ? cb.Length : ca.Length, cb.Length, w);

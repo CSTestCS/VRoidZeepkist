@@ -19,7 +19,7 @@ namespace VRoidZeepkist
     {
         public const string Guid = "com.vroidzeepkist.avatar";
         public const string Name = "VRoid Zeepkist";
-        public const string Version = "1.0.5";
+        public const string Version = "1.0.6";
         public const float FallbackHeight = 1.0f;
 
         internal static ManualLogSource Log;
@@ -31,7 +31,7 @@ namespace VRoidZeepkist
         public static ConfigEntry<Vector3> SeatOffset;
         public static ConfigEntry<bool> SpringBones, AutoBlink, Unlit;
         public static ConfigEntry<string> ShaderOverride;
-        public static ConfigEntry<float> WalkSpeed, RunSpeed, SprintSpeed, MaxAnimationSpeed;
+        public static ConfigEntry<float> IdleSpeed, WalkSpeed, RunSpeed, SprintSpeed, MaxAnimationSpeed;
         public static ConfigEntry<bool> Footsteps;
         public static ConfigEntry<StepSound> FootstepSound;
         public static ConfigEntry<float> FootstepVolume, FootstepPitch, FootstepPitchDifference;
@@ -87,6 +87,7 @@ namespace VRoidZeepkist
             AutoBlink = Config.Bind("Avatar", "AutoBlink", true, "Let the avatar blink.");
             Unlit = Config.Bind("Rendering", "Unlit", false, "Use flat unlit shading (closer to the VRoid look) instead of lit shading.");
             ShaderOverride = Config.Bind("Rendering", "ShaderOverride", "", "Advanced: name of a shader in the game to use for every avatar material.");
+            IdleSpeed = Config.Bind("OnFoot", "IdleSpeed", 0.3f, "Below this speed (m/s) only the Idle clip plays. Between this and WalkSpeed, Idle fades into Walk.");
             WalkSpeed = Config.Bind("OnFoot", "WalkSpeed", 1.6f, "Speed (m/s) at which the Walk clip plays at normal speed.");
             RunSpeed = Config.Bind("OnFoot", "RunSpeed", 5f, "Speed (m/s) at which the Run clip plays at normal speed.");
             SprintSpeed = Config.Bind("OnFoot", "SprintSpeed", 9f, "Speed (m/s) at which the Sprint clip plays at normal speed.");
@@ -522,6 +523,28 @@ namespace VRoidZeepkist
             }
 
             GUILayout.Space(6);
+            GUILayout.Label("<b>Animation speeds</b>  (On Foot mode)");
+            GUILayout.Label("Each animation plays fully, at normal speed, at the speed set here. In between, they blend.");
+            SpeedSlider("Idle only below", IdleSpeed, 0f, 15f, null, WalkSpeed);
+            SpeedSlider("Walk at", WalkSpeed, 0.5f, 40f, IdleSpeed, RunSpeed);
+            SpeedSlider("Run at", RunSpeed, 2f, 100f, WalkSpeed, SprintSpeed);
+            SpeedSlider("Sprint at", SprintSpeed, 5f, 200f, RunSpeed, null);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label($"Max animation speed-up: x{MaxAnimationSpeed.Value:0.0}", GUILayout.Width(220));
+            float mas = GUILayout.HorizontalSlider(MaxAnimationSpeed.Value, 1f, 8f);
+            if (Mathf.Abs(mas - MaxAnimationSpeed.Value) > 0.01f) MaxAnimationSpeed.Value = Mathf.Round(mas * 10f) / 10f;
+            GUILayout.EndHorizontal();
+            var me = _drivers.Values.FirstOrDefault(d => d != null && d.Rig.IsLocal);
+            if (me != null && Mode.Value == AvatarMode.OnFoot && !string.IsNullOrEmpty(me.AnimationInfo))
+                GUILayout.Label($"Now: {me.CurrentSpeed * 3.6f:0} km/h  ->  {me.AnimationInfo}");
+            if (GUILayout.Button("Reset animation speeds"))
+            {
+                IdleSpeed.Value = (float)IdleSpeed.DefaultValue; WalkSpeed.Value = (float)WalkSpeed.DefaultValue;
+                RunSpeed.Value = (float)RunSpeed.DefaultValue; SprintSpeed.Value = (float)SprintSpeed.DefaultValue;
+                MaxAnimationSpeed.Value = (float)MaxAnimationSpeed.DefaultValue;
+            }
+
+            GUILayout.Space(6);
             GUILayout.Label("<b>Animations</b>  (Mixamo .fbx, for On Foot mode)");
             GUILayout.Label(Animations != null ? Animations.Summary() : "-");
             if (Animations != null) foreach (var m in Animations.Messages) GUILayout.Label("  " + m);
@@ -546,6 +569,21 @@ namespace VRoidZeepkist
             GUILayout.EndScrollView();
             if (GUILayout.Button("Close")) SetMenu(false);
             GUI.DragWindow();
+        }
+
+        /// <summary>Slider in km/h for a speed stored in m/s; keeps the speeds in order (pushes its neighbours).</summary>
+        static void SpeedSlider(string label, ConfigEntry<float> e, float minKmh, float maxKmh, ConfigEntry<float> lower, ConfigEntry<float> higher)
+        {
+            const float Gap = 0.1f; // m/s
+            GUILayout.BeginHorizontal();
+            GUILayout.Label($"{label}: {e.Value * 3.6f:0.#} km/h", GUILayout.Width(220));
+            float kmh = GUILayout.HorizontalSlider(e.Value * 3.6f, minKmh, maxKmh);
+            GUILayout.EndHorizontal();
+            float v = Mathf.Round(kmh * 2f) / 2f / 3.6f; // 0.5 km/h steps
+            if (Mathf.Abs(v - e.Value) < 0.01f) return;
+            e.Value = v;
+            if (higher != null && higher.Value < v + Gap) higher.Value = v + Gap;
+            if (lower != null && lower.Value > v - Gap) lower.Value = Mathf.Max(0f, v - Gap);
         }
 
         static void Slider(string label, ConfigEntry<float> entry, float min, float max, string fmt)
