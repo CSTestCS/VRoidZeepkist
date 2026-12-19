@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 
 namespace VRoidZeepkist.Game
@@ -32,7 +33,7 @@ namespace VRoidZeepkist.Game
         readonly List<Renderer> _scratch = new List<Renderer>();
         bool _swapSides;
         float _nextRefresh;
-        bool _lastHideVehicle;
+        bool _lastHideVehicle, _loggedExtras;
         Vector3 _lastPos, _velocity;
         int _velFrame = -1;
         bool _haveLastPos;
@@ -219,6 +220,47 @@ namespace VRoidZeepkist.Game
                 var rt = GameFields.Get<Transform>(dmg, "ragdollTransform");
                 // the ragdoll root, unless it is (or contains) the soapbox itself
                 if (rt != null && (soapbox == null || !soapbox.transform.IsChildOf(rt))) AddAll(rt);
+            }
+
+            // Extra character pieces that are not in the game's limb lists: the face mesh (TalkingFace), the heart and
+            // anything else attached to the character's skeleton.
+            int before = _scratch.Count;
+            bool InVehicle(Transform t) => soapbox != null && (t == soapbox.transform || t.IsChildOf(soapbox.transform) || soapbox.transform.IsChildOf(t));
+            void AddAttached(SkinnedMeshRenderer smr)
+            {
+                if (smr == null || smr.bones == null) return;
+                var bones = new HashSet<Transform>(smr.bones.Where(b => b != null));
+                if (smr.rootBone != null) bones.Add(smr.rootBone);
+                foreach (var b in bones)
+                {
+                    foreach (var r in b.GetComponents<Renderer>()) if (!IsText(r)) Add(r);
+                    for (int i = 0; i < b.childCount; i++)
+                    {
+                        var child = b.GetChild(i);
+                        if (bones.Contains(child) || InVehicle(child)) continue;
+                        foreach (var r in child.GetComponentsInChildren<Renderer>(true)) if (!IsText(r)) Add(r);
+                    }
+                }
+            }
+            AddAttached(Character);
+            AddAttached(RagdollCharacter);
+            foreach (var face in HierarchyRoot.GetComponentsInChildren<TalkingFace>(true))
+            {
+                var ff = GameFields.Get<MeshFilter>(face, "faceFilter");
+                if (ff != null) foreach (var r in ff.GetComponents<Renderer>()) Add(r);
+                foreach (var r in face.GetComponents<Renderer>()) Add(r);
+            }
+            foreach (var r in HierarchyRoot.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r == null || IsText(r) || InVehicle(r.transform)) continue;
+                var n = r.name.ToLowerInvariant();
+                if (n.Contains("face") || n.Contains("heart") || n.Contains("eye") || n.Contains("mouth")) Add(r);
+            }
+            if (!_loggedExtras && IsLocal)
+            {
+                _loggedExtras = true;
+                var extra = _scratch.Skip(before).Where(r => r != null).Select(r => r.name).Distinct().ToArray();
+                if (extra.Length > 0) Plugin.Log.LogInfo($"Also hiding character pieces on '{Name}': {string.Join(", ", extra)}");
             }
 
             if (hideVehicle)

@@ -19,7 +19,7 @@ namespace VRoidZeepkist
     {
         public const string Guid = "com.vroidzeepkist.avatar";
         public const string Name = "VRoid Zeepkist";
-        public const string Version = "1.0.4";
+        public const string Version = "1.0.5";
         public const float FallbackHeight = 1.0f;
 
         internal static ManualLogSource Log;
